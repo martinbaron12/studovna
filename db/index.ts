@@ -4,6 +4,7 @@ import { neon } from "@neondatabase/serverless";
 import { drizzle as drizzleNeon, type NeonHttpDatabase } from "drizzle-orm/neon-http";
 
 import * as schema from "./schema";
+import { databaseUrl } from "./url";
 
 /**
  * Produkce (Vercel): Neon přes HTTP (`DATABASE_URL`).
@@ -18,7 +19,7 @@ type DB = NeonHttpDatabase<typeof schema>;
 const globalForDb = globalThis as unknown as { __studovnaDb?: Promise<DB> };
 
 async function createDb(): Promise<DB> {
-  const url = process.env.DATABASE_URL;
+  const url = databaseUrl();
   if (url) return drizzleNeon(neon(url), { schema });
 
   const { PGlite } = await import("@electric-sql/pglite");

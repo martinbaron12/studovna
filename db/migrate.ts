@@ -2,11 +2,13 @@ import { mkdirSync } from "node:fs";
 
 import { config } from "dotenv";
 
+import { databaseUrl } from "./url";
+
 config({ path: ".env.local", quiet: true });
 config({ path: ".env", quiet: true });
 
 async function main() {
-  const url = process.env.DATABASE_URL;
+  const url = databaseUrl();
   const start = Date.now();
   if (url) {
     const { neon } = await import("@neondatabase/serverless");
