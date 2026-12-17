@@ -8,6 +8,13 @@
       "when": 1797524221928,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797535181437,
+      "tag": "0001_book_syllabus_item",
+      "breakpoints": true
     }
   ]
 }

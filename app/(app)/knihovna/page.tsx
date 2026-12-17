@@ -33,6 +33,7 @@ export default async function KnihovnaPage() {
           author: b.author,
           kind: b.kind,
           subjectId: b.subjectId,
+          syllabusItem: b.syllabusItem,
           pageCount: b.pageCount,
           pagesIndexed: b.pagesIndexed,
           emptyPages: b.emptyPages,

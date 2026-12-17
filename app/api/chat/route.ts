@@ -10,10 +10,12 @@ import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 
 import { getDb, schema } from "@/db";
-import type { ChatSegment, ChatSource } from "@/db/schema";
+import type { ChatSegment, ChatSource, LiteratureItem } from "@/db/schema";
 import { AI_MODEL, FALLBACK, TUTOR_PERSONA, ai, aiErrorMessage, echoableContent } from "@/lib/ai";
 import { requireAuth } from "@/lib/auth";
+import { getCurrentSubject } from "@/lib/subject";
 import { readPages, searchLibrary, searchNotes } from "@/lib/search";
+import { itemLabel } from "@/lib/literature";
 import { truncate } from "@/lib/text";
 
 const KIND_LABEL = { book: "učebnice", law: "zákon", notes: "skripta/poznámky", other: "podpůrný materiál" } as const;
@@ -89,7 +91,7 @@ export async function POST(req: Request) {
 
   // --- konverzace ---------------------------------------------------------
   let chatId = body.chatId ?? null;
-  let subjectId = body.subjectId ?? null;
+  let subjectId: number | null = body.subjectId ?? (await getCurrentSubject())?.id ?? null;
   let topicId = body.topicId ?? null;
   if (chatId) {
     const [chat] = await db.select().from(schema.chats).where(eq(schema.chats.id, chatId));
@@ -343,12 +345,13 @@ async function runTool(
 async function buildSystem(subjectId: number | null) {
   const db = await getDb();
   const books = await db
-    .select({ id: schema.books.id, title: schema.books.title, kind: schema.books.kind, pages: schema.books.pageCount, subjectId: schema.books.subjectId })
+    .select({ id: schema.books.id, title: schema.books.title, kind: schema.books.kind, pages: schema.books.pageCount, subjectId: schema.books.subjectId, syllabusItem: schema.books.syllabusItem })
     .from(schema.books)
     .where(eq(schema.books.status, "ready"))
     .orderBy(asc(schema.books.id));
 
   let syllabus = "";
+  let literature: LiteratureItem[] = [];
   if (subjectId) {
     const [subject] = await db.select().from(schema.subjects).where(eq(schema.subjects.id, subjectId));
     const secs = await db.select().from(schema.sections).where(eq(schema.sections.subjectId, subjectId)).orderBy(asc(schema.sections.sortOrder));
@@ -358,6 +361,7 @@ async function buildSystem(subjectId: number | null) {
       .where(eq(schema.topics.subjectId, subjectId))
       .orderBy(asc(schema.topics.sortOrder));
     if (subject) {
+      literature = subject.literature;
       syllabus =
         `\n\n<sylabus predmet="${subject.name}">\n` +
         secs
@@ -369,9 +373,15 @@ async function buildSystem(subjectId: number | null) {
   }
 
   const relevant = books.filter((b) => !subjectId || !b.subjectId || b.subjectId === subjectId);
-  const library = relevant.length
-    ? relevant.map((b) => `- [book_id ${b.id}] ${b.title} (${KIND_LABEL[b.kind]}, ${b.pages} s.)`).join("\n")
-    : "(zatím žádné nahrané knihy)";
+  const describe = (b: (typeof relevant)[number]) => {
+    const item = literature.find((l) => l.title === b.syllabusItem);
+    const tag = item ? `ZE SYLABU: „${item.title}“ – ${itemLabel(item)}` : "podpůrný materiál, není v seznamu literatury sylabu";
+    return `- [book_id ${b.id}] ${b.title} (${KIND_LABEL[b.kind]}, ${b.pages} s.) – ${tag}`;
+  };
+  const missing = literature.filter((l) => l.kind !== "jiná" && !relevant.some((b) => b.syllabusItem === l.title));
+  const library =
+    (relevant.length ? relevant.map(describe).join("\n") : "(zatím žádné nahrané materiály)") +
+    (missing.length ? `\n\nLiteratura a předpisy ze sylabu, které zatím NEJSOU nahrané:\n${missing.map((l) => `- ${l.title} (${itemLabel(l)})`).join("\n")}` : "");
 
   return `${TUTOR_PERSONA}
 
@@ -383,6 +393,9 @@ ZÁSADNÍ PRAVIDLO – odpovídáš VÝHRADNĚ z jejích nahraných materiálů:
 - NEPOUŽÍVEJ vlastní znalosti práva, internet ani „obecně platí“. Ani jako doplněk, ani když si jsi jistý. Nedoplňuj paragrafy, lhůty ani čísla, které v úryvcích nejsou.
 - Pokud materiály odpověď neobsahují (nebo jen zčásti), řekni to jasně: co v materiálech je (s citací) a co v nich chybí. Navrhni, jaký materiál by mohla nahrát nebo jak otázku přeformulovat.
 - Pokud je knihovna prázdná, neodpovídej věcně – vysvětli, že nejdřív musí nahrát materiály do Knihovny.
+- Materiály označené „ZE SYLABU“ jsou závazné podklady ke zkoušce – mají přednost. Podpůrné materiály ber jako doplněk; když odpověď stojí jen na nich, řekni to (např. „podle tvých výpisků…“). Když si podklady odporují, upozorni na to a dej přednost zákonu, pak povinné literatuře.
+- Pokud sylabus u položky omezuje rozsah (např. jen určité kapitoly nebo paragrafy, „obecná znalost“), zohledni to – upozorni, když se otázka týká části mimo požadovaný rozsah.
+- Když odpověď chybí a v seznamu nenahraných položek sylabu je zdroj, kde by byla, doporuč nahrát právě ten.
 - Smíš vysvětlovat a parafrázovat nalezený text vlastními slovy a propojovat úryvky z různých zdrojů – ale nesmíš přidávat fakta, která v nich nejsou.
 
 Forma:

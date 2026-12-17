@@ -109,6 +109,8 @@ export const books = pgTable("books", {
   author: text("author").notNull().default(""),
   kind: text("kind").$type<BookKind>().notNull().default("book"),
   fileName: text("file_name").notNull().default(""),
+  /** Ke které položce literatury ze sylabu materiál patří (přesný název položky); null = podpůrný materiál. */
+  syllabusItem: text("syllabus_item"),
   pageCount: integer("page_count").notNull().default(0),
   /** Kolik stran se už nahrálo (při nahrávání po dávkách). */
   pagesIndexed: integer("pages_indexed").notNull().default(0),

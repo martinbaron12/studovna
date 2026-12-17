@@ -16,6 +16,7 @@ const BookMeta = z.object({
   kind: z.enum(BOOK_KINDS),
   subjectId: z.number().int().positive().nullable(),
   fileName: z.string().max(300).default(""),
+  syllabusItem: z.string().max(500).nullable().default(null),
   pageCount: z.number().int().min(0).max(20000),
 });
 
@@ -81,7 +82,10 @@ export async function finishBook(bookId: number) {
   revalidatePath("/", "layout");
 }
 
-export async function updateBook(bookId: number, data: { title?: string; author?: string; kind?: BookKind; subjectId?: number | null }) {
+export async function updateBook(
+  bookId: number,
+  data: { title?: string; author?: string; kind?: BookKind; subjectId?: number | null; syllabusItem?: string | null },
+) {
   await requireAuth();
   const db = await getDb();
   await db
@@ -91,6 +95,7 @@ export async function updateBook(bookId: number, data: { title?: string; author?
       ...(data.author !== undefined ? { author: data.author.trim() } : {}),
       ...(data.kind && BOOK_KINDS.includes(data.kind) ? { kind: data.kind } : {}),
       ...(data.subjectId !== undefined ? { subjectId: data.subjectId } : {}),
+      ...(data.syllabusItem !== undefined ? { syllabusItem: data.syllabusItem?.slice(0, 500) || null } : {}),
     })
     .where(eq(schema.books.id, bookId));
   revalidatePath("/", "layout");
