@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { appendToNotes, deleteChat } from "@/app/actions/chat";
 import Markdown, { segmentsToMarkdown } from "@/components/Markdown";
-import DocScope, { type ScopeBook } from "@/components/DocScope";
+import DocScope, { DocPanel, type ScopeBook } from "@/components/DocScope";
 import { usePrevUrl } from "@/components/nav-history";
 import Picker from "@/components/Picker";
 import { useToast } from "@/components/Toast";
@@ -193,7 +193,14 @@ export default function ChatClient({
 
   return (
     <div className="grid lg:grid-cols-[240px_minmax(0,1fr)] gap-6 -my-2">
-      <aside className="hidden lg:block sticky top-6 self-start max-h-[calc(100dvh-3rem)] overflow-y-auto">{chatList}</aside>
+      <aside className="hidden lg:flex flex-col gap-5 sticky top-6 self-start h-[calc(100dvh-5rem)]">
+        <div className={`shrink-0 overflow-y-auto ${books.length ? "max-h-[38%]" : "max-h-full"}`}>{chatList}</div>
+        {books.length > 0 && (
+          <div className="flex min-h-0 flex-1 flex-col border-t border-line pt-4">
+            <DocPanel books={books} value={scope} onChange={setScope} />
+          </div>
+        )}
+      </aside>
 
       <div className="min-w-0 flex flex-col min-h-[calc(100dvh-9rem)] lg:min-h-[calc(100dvh-5rem)]">
         <div className="flex items-center gap-2 mb-4">
