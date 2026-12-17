@@ -11,7 +11,7 @@ import { z } from "zod";
 
 import { getDb, schema } from "@/db";
 import type { ChatSegment, ChatSource, LiteratureItem } from "@/db/schema";
-import { AI_MODEL, FALLBACK, TUTOR_PERSONA, ai, aiErrorMessage, echoableContent } from "@/lib/ai";
+import { AI_MODEL, FALLBACK, tutorPersona, ai, aiErrorMessage, echoableContent } from "@/lib/ai";
 import { requireAuth } from "@/lib/auth";
 import { getCurrentSubject } from "@/lib/subject";
 import { readPages, searchLibrary, searchNotes } from "@/lib/search";
@@ -383,7 +383,7 @@ async function buildSystem(subjectId: number | null) {
     (relevant.length ? relevant.map(describe).join("\n") : "(zatím žádné nahrané materiály)") +
     (missing.length ? `\n\nLiteratura a předpisy ze sylabu, které zatím NEJSOU nahrané:\n${missing.map((l) => `- ${l.title} (${itemLabel(l)})`).join("\n")}` : "");
 
-  return `${TUTOR_PERSONA}
+  return `${await tutorPersona()}
 
 Máš k dispozici její knihovnu (učebnice, zákony, skripta a podpůrné materiály, které nahrála) a její vlastní poznámky přes nástroje search_library a read_pages.
 

@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { getDb, schema } from "@/db";
-import { TUTOR_PERSONA, aiErrorMessage, generateStructured } from "@/lib/ai";
+import { tutorPersona, aiErrorMessage, generateStructured } from "@/lib/ai";
 import { requireAuth } from "@/lib/auth";
 import { gatherTopicContext } from "@/lib/context";
 import { logStudy, trackActivity } from "./sessions";
@@ -65,7 +65,7 @@ export async function generateQuestions(topicId: number, count: number, difficul
     const out = await generateStructured({
       schema: QuestionsOut,
       effort: "medium",
-      system: `${TUTOR_PERSONA}
+      system: `${await tutorPersona()}
 
 Vytváříš testové otázky ve stylu auditorské zkoušky KAČR „Právo v podnikání“: zadání + pět možností a–e, PRÁVĚ JEDNA správná. Pravidla:
 - Distraktory musí být věrohodné (záměna lhůt, orgánů, kvór, pojmů, výjimek), ne zjevně absurdní; všechny možnosti podobně dlouhé a stejného typu.

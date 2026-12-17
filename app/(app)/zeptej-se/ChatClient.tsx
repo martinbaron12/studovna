@@ -63,8 +63,17 @@ export default function ChatClient({
   const taRef = useRef<HTMLTextAreaElement>(null);
   const sentAuto = useRef(false);
 
+  // Automaticky dolů jen když je u konce – když si čte výš (nebo zdroj), necháme ji být.
+  const atBottom = useRef(true);
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    const onScroll = () => {
+      atBottom.current = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 240;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  useEffect(() => {
+    if (atBottom.current) bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages]);
 
   async function send(text: string) {
@@ -72,6 +81,7 @@ export default function ChatClient({
     if (!msg || busy) return;
     setInput("");
     setBusy(true);
+    atBottom.current = true;
     const tempId = `a${Date.now()}`;
     setMessages((m) => [...m, { id: `u${Date.now()}`, role: "user", text: msg }, { id: tempId, role: "assistant", text: "", streaming: true, status: "Přemýšlím…" }]);
     const update = (fn: (m: Msg) => Msg) => setMessages((all) => all.map((x) => (x.id === tempId ? fn(x) : x)));
@@ -203,6 +213,13 @@ export default function ChatClient({
               <p className="mt-2 text-sm text-ink-2">
                 Odpovídám podle tvých nahraných knih, zákonů a poznámek – u každého tvrzení najdeš odkaz na knihu a stranu. Když v materiálech něco není, řeknu to.
               </p>
+              <p className="mt-1 text-[13px] text-ink-3">
+                Jak mám odpovídat (tón, délka, důraz)? Nastav si to v{" "}
+                <Link href="/nastaveni#ai" className="text-brand-600 hover:underline">
+                  Nastavení → AI lektor
+                </Link>
+                .
+              </p>
               <div className="mt-6 grid gap-2 sm:grid-cols-2 text-left">
                 {STARTERS.map((s) => (
                   <button key={s} onClick={() => send(s)} className="rounded-xl border border-line bg-surface p-3 text-[13px] text-ink-2 hover:border-brand-300 hover:text-ink">
@@ -215,11 +232,12 @@ export default function ChatClient({
         ) : (
           <div className="flex-1 space-y-6 pb-4">
             {messages.map((m) => (m.role === "user" ? <UserBubble key={m.id} text={m.text} /> : <AssistantMessage key={m.id} m={m} topicId={topic?.id ?? null} />))}
-            <div ref={bottomRef} />
+            <div ref={bottomRef} className="h-px scroll-mb-36" />
           </div>
         )}
 
-        <div className="sticky bottom-[72px] lg:bottom-4 mt-2">
+        <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] lg:bottom-0 z-20 mt-2 -mx-2 px-2 pt-2 pb-3 lg:pb-5 bg-bg">
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 -top-8 h-8 bg-gradient-to-t from-bg to-transparent" />
           {topic && (
             <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-brand-50 text-brand-700 pl-3 pr-1 h-7 text-[12px]">
               <BookOpen className="w-3.5 h-3.5" /> Kontext: {topic.title}

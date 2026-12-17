@@ -10,6 +10,8 @@ export type AppSettings = {
   breakMin: number;
   newCardsPerDay: number;
   name: string;
+  /** Vlastní pokyny pro AI lektora (jako „CLAUDE.md“) – píše je studentka v Nastavení. */
+  aiInstructions: string;
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -18,6 +20,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   breakMin: 5,
   newCardsPerDay: 30,
   name: "",
+  aiInstructions: "",
 };
 
 export async function getSettings(): Promise<AppSettings> {

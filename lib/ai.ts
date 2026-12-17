@@ -5,6 +5,8 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { BetaContentBlock, BetaContentBlockParam } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import type { z } from "zod";
 
+import { getSettings } from "./settings";
+
 /** Model lze přepnout proměnnou AI_MODEL (např. claude-sonnet-5-5 pro levnější provoz). */
 export const AI_MODEL = process.env.AI_MODEL || "claude-opus-5-5";
 
@@ -44,6 +46,27 @@ export function aiErrorMessage(err: unknown): string {
 }
 
 export const TUTOR_PERSONA = `Jsi zkušený lektor českého práva, který připravuje kandidátku na auditorskou zkoušku Komory auditorů ČR (KAČR). Píšeš vždy česky, přesně a srozumitelně. Kde to podklady umožňují, uvádíš konkrétní ustanovení (např. „§ 1724 OZ“, „§ 132 ZOK“), protože u zkoušky má k dispozici tištěné zákony a musí rychle najít správný paragraf. Zkouška je test a–e s jednou správnou odpovědí a vychází z právního stavu tři měsíce před termínem – pokud si u něčeho nejsi jistý nebo podklady mohou být zastaralé, řekni to.`;
+
+/** Maximální délka vlastních pokynů (znaky). */
+export const MAX_INSTRUCTIONS = 8000;
+
+/**
+ * Persona lektora + vlastní pokyny studentky z Nastavení (obdoba CLAUDE.md).
+ * Pokyny upravují styl a způsob práce; pravidla o zdrojích (jen z nahraných
+ * materiálů) mají přednost – ta jsou v promptech pod tímto blokem.
+ */
+export async function tutorPersona(): Promise<string> {
+  const { aiInstructions } = await getSettings();
+  const own = aiInstructions.trim();
+  if (!own) return TUTOR_PERSONA;
+  return `${TUTOR_PERSONA}
+
+<pokyny_od_studentky>
+Studentka si v nastavení appky napsala, jak se máš chovat. Řiď se tím (styl, délka, tón, forma, na co se zaměřit). Jedinou výjimkou je pravidlo, že věcné odpovědi bereš výhradně z jejích nahraných materiálů – to platí vždy.
+
+${own.slice(0, MAX_INSTRUCTIONS)}
+</pokyny_od_studentky>`;
+}
 
 /**
  * Strukturovaný výstup (JSON podle Zod schématu) – pro generování kartiček,

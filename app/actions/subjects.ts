@@ -151,6 +151,7 @@ export async function updateSettings(patch: Partial<AppSettings>) {
   if (patch.breakMin !== undefined) clean.breakMin = Math.max(1, Math.min(60, Math.round(patch.breakMin)));
   if (patch.newCardsPerDay !== undefined) clean.newCardsPerDay = Math.max(0, Math.min(500, Math.round(patch.newCardsPerDay)));
   if (patch.name !== undefined) clean.name = patch.name.trim().slice(0, 60);
+  if (patch.aiInstructions !== undefined) clean.aiInstructions = patch.aiInstructions.slice(0, 8000);
   await saveSettings(clean);
   revalidatePath("/", "layout");
 }

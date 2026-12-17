@@ -44,10 +44,21 @@ export default function SettingsClient({
   const [examDate, setExamDate] = useState(subject.examDate ?? "");
   const [info, setInfo] = useState<ExamInfo>(subject.examInfo);
   const [newOpen, setNewOpen] = useState(false);
+  // --- pokyny pro AI ---
+  const [instr, setInstr] = useState(settings.aiInstructions);
+  const [instrSaving, setInstrSaving] = useState(false);
+  const instrDirty = instr !== settings.aiInstructions;
 
   async function saveSettings() {
     await updateSettings(s);
     toast("Uloženo", "ok");
+    router.refresh();
+  }
+  async function saveInstructions() {
+    setInstrSaving(true);
+    await updateSettings({ aiInstructions: instr });
+    setInstrSaving(false);
+    toast("Pokyny uloženy – AI lektor se jimi řídí od další otázky", "ok");
     router.refresh();
   }
   async function saveSubject() {
@@ -205,16 +216,39 @@ export default function SettingsClient({
           </ul>
         </Card>
 
-        <Card className="p-5">
-          <h2 className="font-semibold text-lg mb-2 flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-brand-600" /> AI
+        <Card className="p-5 space-y-3" id="ai">
+          <h2 className="font-semibold text-lg flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-brand-600" /> AI lektor
           </h2>
-          <p className="text-sm text-ink-2">
+          <Field
+            label="Moje pokyny pro AI"
+            hint="Napiš, jak má lektor odpovídat – tón, délka, forma, na co klást důraz. Platí pro chat i generování kartiček a otázek. Pravidlo „odpovídat jen z nahraných materiálů“ zůstává vždy."
+          >
+            <textarea
+              value={instr}
+              onChange={(e) => setInstr(e.target.value)}
+              rows={10}
+              maxLength={8000}
+              placeholder={INSTR_PLACEHOLDER}
+              className={inputClass + " h-auto py-2.5 font-mono text-[13px] leading-relaxed"}
+            />
+          </Field>
+          <div className="flex items-center gap-2">
+            <Button variant="primary" onClick={saveInstructions} disabled={!instrDirty} loading={instrSaving}>
+              Uložit pokyny
+            </Button>
+            {!instr.trim() && (
+              <Button variant="ghost" size="sm" onClick={() => setInstr(INSTR_EXAMPLE)}>
+                Vložit příklad
+              </Button>
+            )}
+            <span className="ml-auto text-[12px] tabular-nums text-ink-3">{instr.length}/8000</span>
+          </div>
+          <p className="border-t border-line pt-3 text-[13px] text-ink-3">
             Model: <code className="text-[12px] bg-surface-2 px-1.5 py-0.5 rounded">{ai.model}</code>{" "}
             {ai.hasKey ? <Badge tone="ok">klíč nastaven</Badge> : <Badge tone="warn">bez ANTHROPIC_API_KEY</Badge>}
-          </p>
-          <p className="mt-2 text-[13px] text-ink-3">
-            AI odpovídá podle nahraných knih a poznámek a cituje strany. Při odmítnutí dotazu bezpečnostním filtrem se automaticky použije záložní model.
+            <br />
+            Odpovídá výhradně z nahraných materiálů a poznámek a cituje strany.
           </p>
         </Card>
       </div>
@@ -312,3 +346,21 @@ function NewSubjectModal({ onClose }: { onClose: () => void }) {
     </Modal>
   );
 }
+
+const INSTR_PLACEHOLDER = `Např.:
+- Tykej mi a piš stručně, max. 10 řádků.
+- Vždy uveď přesný paragraf a zákon.
+- Na konci přidej 1 kontrolní otázku a–e.`;
+
+const INSTR_EXAMPLE = `## Jak se mnou mluvit
+- Tykej mi, piš česky, věcně a stručně.
+- Nejdřív krátká odpověď (1–3 věty), pak podrobnosti v odrážkách.
+
+## Na co klást důraz
+- Vždy uveď přesný paragraf a zkratku zákona (např. § 190 ZOK).
+- Upozorni na lhůty, počty, kvóra a výjimky – to bývá v testu.
+- Když se pojmy pletou (např. neplatnost × neúčinnost), dej krátké srovnání.
+
+## Procvičování
+- Na konci odpovědi polož 1 kontrolní otázku a–e a odpověď mi prozraď až po mé reakci.
+`;

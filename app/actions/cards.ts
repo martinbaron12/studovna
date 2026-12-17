@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { getDb, schema } from "@/db";
-import { TUTOR_PERSONA, aiErrorMessage, generateStructured } from "@/lib/ai";
+import { tutorPersona, aiErrorMessage, generateStructured } from "@/lib/ai";
 import { requireAuth } from "@/lib/auth";
 import { gatherTopicContext } from "@/lib/context";
 import { getSettings } from "@/lib/settings";
@@ -183,7 +183,7 @@ export async function generateCards(topicId: number, count: number, style: CardS
     const out = await generateStructured({
       schema: CardsOut,
       effort: "medium",
-      system: `${TUTOR_PERSONA}\n\nTvým úkolem je vytvářet kvalitní kartičky pro opakování (spaced repetition). Pravidla: jedna kartička = jedna myšlenka; přední strana jako otázka; odpověď stručná a přesná; žádné triviality; česky.
+      system: `${await tutorPersona()}\n\nTvým úkolem je vytvářet kvalitní kartičky pro opakování (spaced repetition). Pravidla: jedna kartička = jedna myšlenka; přední strana jako otázka; odpověď stručná a přesná; žádné triviality; česky.
 
 ZÁSADNÍ PRAVIDLO: vycházej VÝHRADNĚ z dodaných podkladů (úryvky z knihovny a poznámky studentky). Nepoužívej vlastní znalosti práva – žádné lhůty, čísla, paragrafy ani pravidla, která v podkladech nejsou. Když podklady na požadovaný počet nestačí, vytvoř jich méně (klidně žádné).`,
       prompt: `${ctx.header}
