@@ -6,5 +6,5 @@ export const KIND_META: Record<BookKind, { label: string; icon: typeof BookOpen 
   book: { label: "Učebnice", icon: BookOpen },
   law: { label: "Zákon", icon: Gavel },
   notes: { label: "Skripta / poznámky", icon: NotebookText },
-  other: { label: "Jiné", icon: FileText },
+  other: { label: "Podpůrné", icon: FileText },
 };

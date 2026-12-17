@@ -52,6 +52,8 @@ export async function generateQuestions(topicId: number, count: number, difficul
   await requireAuth();
   try {
     const ctx = await gatherTopicContext(topicId);
+    if (!ctx.hasMaterial)
+      return { ok: false as const, error: "K tomuto tématu jsem v knihovně nic nenašel. Nahraj materiály do Knihovny (nebo připni strany k tématu) – generuju jen z jejích podkladů." };
     const db = await getDb();
     const existing = await db
       .select({ stem: schema.questions.stem })
@@ -68,18 +70,20 @@ export async function generateQuestions(topicId: number, count: number, difficul
 Vytváříš testové otázky ve stylu auditorské zkoušky KAČR „Právo v podnikání“: zadání + pět možností a–e, PRÁVĚ JEDNA správná. Pravidla:
 - Distraktory musí být věrohodné (záměna lhůt, orgánů, kvór, pojmů, výjimek), ne zjevně absurdní; všechny možnosti podobně dlouhé a stejného typu.
 - Nepoužívej možnosti typu „všechny výše uvedené“ / „žádná z uvedených“ / „a) i b)“.
-- Správná odpověď musí být jednoznačná podle platného práva; když si nejsi jistý aktuálním zněním, takovou otázku nevytvářej.
-- Vysvětlení piš tak, aby se z něj dalo učit (1–4 věty) a neodkazuj v něm na písmena.`,
+- Správná odpověď musí jednoznačně vyplývat z podkladů; co z nich nevyplývá, nezkoušej.
+- Vysvětlení piš tak, aby se z něj dalo učit (1–4 věty) a neodkazuj v něm na písmena.
+
+ZÁSADNÍ PRAVIDLO: vycházej VÝHRADNĚ z dodaných podkladů (úryvky z knihovny a poznámky studentky). Nepoužívej vlastní znalosti práva – žádné lhůty, čísla, paragrafy ani pravidla, která v podkladech nejsou. Když podklady na požadovaný počet nestačí, vytvoř jich méně (klidně žádné).`,
       prompt: `${ctx.header}
 
 Podklady z knihovny:
 ${ctx.sourcesText}
 ${existing.length ? `\nTyto otázky už existují – nevytvářej stejné ani velmi podobné:\n${existing.map((e) => `- ${e.stem}`).join("\n")}\n` : ""}
-Vytvoř ${n} otázek k tomuto tématu. Obtížnost: ${DIFF[difficulty]}`,
+Vytvoř ${n} otázek k tomuto tématu, jen z podkladů výše. Obtížnost: ${DIFF[difficulty]}`,
     });
 
     const qs = out.questions.filter((q) => q.stem.trim() && LETTERS.every((l) => q[l].trim())).slice(0, n);
-    if (!qs.length) return { ok: false as const, error: "AI nevrátila žádné otázky." };
+    if (!qs.length) return { ok: false as const, error: "V podkladech k tématu jsem nenašel dost informací na otázky. Zkus nahrát nebo připnout relevantní materiál." };
 
     await db.insert(schema.questions).values(
       qs.map((q) => {

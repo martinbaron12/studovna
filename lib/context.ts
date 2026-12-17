@@ -47,7 +47,7 @@ export async function gatherTopicContext(topicId: number, passages = 6) {
 
   const sourcesText = hits.length
     ? hits.map((h, i) => `<zdroj cislo="${i + 1}" kniha="${h.bookTitle}" strana="${h.label}">\n${h.excerpt}\n</zdroj>`).join("\n\n")
-    : "(V knihovně k tomuto tématu nic není – vycházej z obecné znalosti platného českého práva.)";
+    : "(V knihovně k tomuto tématu nic není.)";
 
   const header = `Předmět: ${subject?.name ?? ""}
 Okruh: ${section ? `${section.number}. ${section.title}` : ""}
@@ -61,5 +61,8 @@ Téma: ${topic.title}${topic.description ? `\nPopis ze sylabu: ${topic.descripti
     return { bookId: h.bookId, page: h.pageNo, label: h.label, title: h.bookTitle };
   };
 
-  return { topic, section, subject, hits, header, sourcesText, citationFor };
+  /** Jsou k tématu vůbec nějaké podklady (úryvky z knihovny nebo vlastní poznámky)? */
+  const hasMaterial = hits.length > 0 || topic.notes.trim().length > 40;
+
+  return { topic, section, subject, hits, header, sourcesText, citationFor, hasMaterial };
 }

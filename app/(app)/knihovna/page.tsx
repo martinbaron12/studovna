@@ -21,7 +21,7 @@ export default async function KnihovnaPage() {
     <>
       <PageHeader
         title="Knihovna"
-        subtitle="Učebnice, zákony a skripta v PDF. Text se zaindexuje, takže v nich můžeš hledat a AI z nich odpovídá s odkazem na stranu."
+        subtitle="Učebnice, zákony, skripta, prezentace a podpůrné materiály. Text se zaindexuje, takže v nich můžeš hledat – a AI lektor odpovídá výhradně z nich, s odkazem na stranu."
       />
       <LibraryClient
         subjectId={subject.id}

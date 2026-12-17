@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Check, FileText, Search, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, Check, ClipboardPaste, FileText, Search, Trash2, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -9,7 +9,7 @@ import { addBookPages, createBook, deleteBook, finishBook, searchEverything, upd
 import { KIND_META } from "@/components/bookKinds";
 import Excerpt from "@/components/Excerpt";
 import Picker from "@/components/Picker";
-import { extractPdf } from "@/components/pdf";
+import { ACCEPT, extractFile, fileKind, stripExt } from "@/components/extract";
 import { useToast } from "@/components/Toast";
 import { Badge, Button, Card, EmptyState, Field, Modal, ProgressBar, Segmented, inputClass } from "@/components/ui";
 import type { BookKind, LiteratureItem } from "@/db/schema";
@@ -97,7 +97,7 @@ export default function LibraryClient({
           />
         </form>
         <Button variant="primary" size="lg" onClick={() => setUploadOpen(true)}>
-          <Upload className="w-4 h-4" /> Nahrát PDF
+          <Upload className="w-4 h-4" /> Nahrát materiály
         </Button>
       </div>
 
@@ -145,18 +145,32 @@ export default function LibraryClient({
             title="Knihovna je zatím prázdná"
             action={
               <Button variant="primary" onClick={() => setUploadOpen(true)}>
-                <Upload className="w-4 h-4" /> Nahrát první PDF
+                <Upload className="w-4 h-4" /> Nahrát první materiál
               </Button>
             }
           >
-            Nahraj učebnice, zákony (třeba z e-Sbírky nebo zakonyprolidi.cz jako PDF) nebo skripta. Text se zpracuje přímo v prohlížeči a na server se ukládá jen text, ne soubor.
+            Nahraj učebnice, zákony (třeba z e-Sbírky nebo zakonyprolidi.cz jako PDF), skripta nebo jakékoli podpůrné materiály – PDF, Word, PowerPoint, text, nebo jen vložený text. Zpracuje se přímo v prohlížeči a na server se ukládá jen text, ne soubor. AI lektor odpovídá výhradně z těchto materiálů.
           </EmptyState>
         </Card>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {mine.map((b) => (
-            <BookCard key={b.id} b={b} onEdit={() => setEditing(b)} />
-          ))}
+        <div className="space-y-5">
+          {[
+            { title: "Literatura a zákony", items: mine.filter((b) => b.kind === "book" || b.kind === "law") },
+            { title: "Skripta a podpůrné materiály", items: mine.filter((b) => b.kind === "notes" || b.kind === "other") },
+          ]
+            .filter((g) => g.items.length)
+            .map((g) => (
+              <section key={g.title}>
+                <h2 className="mb-2 text-[13px] font-semibold uppercase tracking-wide text-ink-3">
+                  {g.title} <span className="font-normal">({g.items.length})</span>
+                </h2>
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {g.items.map((b) => (
+                    <BookCard key={b.id} b={b} onEdit={() => setEditing(b)} />
+                  ))}
+                </div>
+              </section>
+            ))}
         </div>
       )}
 
@@ -254,6 +268,9 @@ function UploadModal({ open, onClose, subjectId, subjects }: { open: boolean; on
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ file: string; phase: string; done: number; total: number } | null>(null);
   const [drag, setDrag] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteTitle, setPasteTitle] = useState("");
+  const [pasteText, setPasteText] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const toast = useToast();
   const router = useRouter();
@@ -266,17 +283,31 @@ function UploadModal({ open, onClose, subjectId, subjects }: { open: boolean; on
   }, [busy]);
 
   function addFiles(files: FileList | File[]) {
-    const pdfs = [...files].filter((f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf"));
-    if (pdfs.length < [...files].length) toast("Podporované jsou jen soubory PDF.", "bad");
+    const ok = [...files].filter((f) => fileKind(f));
+    if (ok.length < [...files].length) toast("Podporované jsou PDF, Word (.docx), PowerPoint (.pptx) a text (.txt, .md).", "bad");
     setQueue((q) => [
       ...q,
-      ...pdfs.map((f) => ({
-        file: f,
-        title: f.name.replace(/\.pdf$/i, "").replace(/[_]+/g, " ").trim(),
-        author: "",
-        kind: guessKind(f.name),
-      })),
+      ...ok.map((f) => {
+        const guessed = guessKind(f.name);
+        return {
+          file: f,
+          title: stripExt(f.name),
+          author: "",
+          kind: fileKind(f) === "pdf" || guessed !== "book" ? guessed : ("other" as BookKind),
+        };
+      }),
     ]);
+  }
+
+  function addPasted() {
+    const text = pasteText.trim();
+    if (text.length < 20) return toast("Vlož aspoň pár vět textu.", "bad");
+    const title = pasteTitle.trim() || `Vložený text ${new Date().toLocaleDateString("cs-CZ")}`;
+    const file = new File([text], `${title}.txt`, { type: "text/plain" });
+    setQueue((q) => [...q, { file, title, author: "", kind: "other" }]);
+    setPasteText("");
+    setPasteTitle("");
+    setPasteOpen(false);
   }
 
   async function upload() {
@@ -284,8 +315,8 @@ function UploadModal({ open, onClose, subjectId, subjects }: { open: boolean; on
     let ok = 0;
     for (const item of queue) {
       try {
-        setProgress({ file: item.title, phase: "Čtu PDF", done: 0, total: 1 });
-        const { pages, title } = await extractPdf(item.file, (done, total) => setProgress({ file: item.title, phase: "Čtu PDF", done, total }));
+        setProgress({ file: item.title, phase: "Čtu soubor", done: 0, total: 1 });
+        const { pages, title } = await extractFile(item.file, (done, total) => setProgress({ file: item.title, phase: "Čtu soubor", done, total }));
         const finalTitle = item.title || title || item.file.name;
         const bookId = await createBook({
           title: finalTitle,
@@ -315,7 +346,7 @@ function UploadModal({ open, onClose, subjectId, subjects }: { open: boolean; on
         await flush();
         await finishBook(bookId);
         const empty = pages.filter((p) => p.text.trim().length < 20).length;
-        if (empty / Math.max(1, pages.length) > 0.3)
+        if (fileKind(item.file) === "pdf" && empty / Math.max(1, pages.length) > 0.3)
           toast(`„${finalTitle}“: ${empty} stran bez textu – PDF je asi naskenované, tyto strany nepůjde prohledávat.`, "bad");
         ok++;
       } catch (e) {
@@ -327,7 +358,7 @@ function UploadModal({ open, onClose, subjectId, subjects }: { open: boolean; on
     setProgress(null);
     setQueue([]);
     if (ok) {
-      toast(`Nahráno ${ok} ${ok === 1 ? "PDF" : "PDF souborů"} 📚`, "ok");
+      toast(`Nahráno ${ok} ${ok === 1 ? "materiál" : ok < 5 ? "materiály" : "materiálů"} 📚`, "ok");
       onClose();
       router.refresh();
     }
@@ -337,7 +368,7 @@ function UploadModal({ open, onClose, subjectId, subjects }: { open: boolean; on
     <Modal
       open={open}
       onClose={() => !busy && onClose()}
-      title="Nahrát PDF"
+      title="Nahrát materiály"
       size="lg"
       footer={
         <>
@@ -376,10 +407,36 @@ function UploadModal({ open, onClose, subjectId, subjects }: { open: boolean; on
             className={`cursor-pointer rounded-2xl border-2 border-dashed p-8 text-center transition-colors ${drag ? "border-brand-400 bg-brand-50" : "border-line hover:border-brand-300"}`}
           >
             <Upload className="w-8 h-8 mx-auto text-brand-500" />
-            <p className="mt-2 font-medium">Přetáhni sem PDF nebo klikni</p>
-            <p className="text-[13px] text-ink-3">Může jich být víc najednou. Text se čte v prohlížeči – soubor se nikam neposílá.</p>
-            <input ref={inputRef} type="file" accept="application/pdf,.pdf" multiple hidden onChange={(e) => e.target.files && addFiles(e.target.files)} />
+            <p className="mt-2 font-medium">Přetáhni sem soubory nebo klikni</p>
+            <p className="text-[13px] text-ink-3">PDF, Word, PowerPoint, .txt, .md – i víc najednou. Text se čte v prohlížeči – soubor se nikam neposílá.</p>
+            <input ref={inputRef} type="file" accept={ACCEPT} multiple hidden onChange={(e) => e.target.files && addFiles(e.target.files)} />
           </div>
+
+          {pasteOpen ? (
+            <div className="rounded-xl border border-line p-3 space-y-2">
+              <input value={pasteTitle} onChange={(e) => setPasteTitle(e.target.value)} className={inputClass} placeholder="Název (např. Výpisky z přednášky – s.r.o.)" aria-label="Název" />
+              <textarea
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+                rows={8}
+                className={inputClass + " h-auto py-2 font-mono text-[13px]"}
+                placeholder="Sem vlož text – článek, výpisky, část zákona, e-mail od lektora…"
+                aria-label="Text"
+              />
+              <div className="flex justify-end gap-2">
+                <Button variant="ghost" size="sm" onClick={() => setPasteOpen(false)}>
+                  Zrušit
+                </Button>
+                <Button size="sm" onClick={addPasted} disabled={!pasteText.trim()}>
+                  Přidat
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button variant="ghost" size="sm" onClick={() => setPasteOpen(true)}>
+              <ClipboardPaste className="w-4 h-4" /> Vložit text místo souboru
+            </Button>
+          )}
 
           {queue.length > 0 && (
             <>

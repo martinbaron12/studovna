@@ -16,6 +16,8 @@ import { requireAuth } from "@/lib/auth";
 import { readPages, searchLibrary, searchNotes } from "@/lib/search";
 import { truncate } from "@/lib/text";
 
+const KIND_LABEL = { book: "učebnice", law: "zákon", notes: "skripta/poznámky", other: "podpůrný materiál" } as const;
+
 export const maxDuration = 300;
 
 const Body = z.object({
@@ -264,7 +266,7 @@ async function runTool(
       return {
         type: "tool_result",
         tool_use_id: id,
-        content: "Nic nenalezeno. Zkus jiná klíčová slova (synonyma, číslo paragrafu), případně odpověz z obecných znalostí a výslovně uveď, že to v nahraných materiálech není.",
+        content: "Nic nenalezeno. Zkus jiná klíčová slova (synonyma, jiný tvar slova, číslo paragrafu, název zákona). Pokud nic nenajdeš ani po několika pokusech, NEODPOVÍDEJ z vlastních znalostí – řekni, že to v nahraných materiálech není.",
       };
     }
     const blocks: BetaSearchResultBlockParam[] = [];
@@ -368,16 +370,24 @@ async function buildSystem(subjectId: number | null) {
 
   const relevant = books.filter((b) => !subjectId || !b.subjectId || b.subjectId === subjectId);
   const library = relevant.length
-    ? relevant.map((b) => `- [book_id ${b.id}] ${b.title} (${b.kind === "law" ? "zákon" : b.kind === "notes" ? "poznámky" : "kniha"}, ${b.pages} s.)`).join("\n")
+    ? relevant.map((b) => `- [book_id ${b.id}] ${b.title} (${KIND_LABEL[b.kind]}, ${b.pages} s.)`).join("\n")
     : "(zatím žádné nahrané knihy)";
 
   return `${TUTOR_PERSONA}
 
-Máš k dispozici její knihovnu (učebnice a zákony nahrané jako PDF) a její vlastní poznámky přes nástroj search_library. Postup:
-- U věcných otázek NEJDŘÍV vyhledej v knihovně (klidně několikrát s různými klíčovými slovy) a odpověď opři o nalezené úryvky – tvrzení z nich cituj, aby si mohla dohledat stranu v knize.
-- Pokud materiály odpověď neobsahují, řekni to a odpověz z obecné znalosti práva; jasně odliš, co je z jejích materiálů a co ne.
-- Odpovídej strukturovaně (krátké odstavce, odrážky, tučně klíčové pojmy), uváděj paragrafy a na konci přidej krátké „Na co si dát u testu pozor“, když se to hodí (typické chytáky, podobné pojmy, lhůty a čísla).
-- Když tě požádá o procvičení, polož jí otázky a–e (vždy jedna správná) a odpovědi vyhodnoť až po její reakci.
+Máš k dispozici její knihovnu (učebnice, zákony, skripta a podpůrné materiály, které nahrála) a její vlastní poznámky přes nástroje search_library a read_pages.
+
+ZÁSADNÍ PRAVIDLO – odpovídáš VÝHRADNĚ z jejích nahraných materiálů:
+- Ke každé věcné otázce NEJDŘÍV hledej v knihovně (klidně několikrát s různými klíčovými slovy, synonymy, číslem paragrafu). Když úryvek nestačí, přečti si okolní strany přes read_pages.
+- Každé věcné tvrzení (definice, lhůty, čísla, paragrafy, výjimky) musí vycházet z nalezených úryvků a být citované, aby si mohla dohledat stranu.
+- NEPOUŽÍVEJ vlastní znalosti práva, internet ani „obecně platí“. Ani jako doplněk, ani když si jsi jistý. Nedoplňuj paragrafy, lhůty ani čísla, které v úryvcích nejsou.
+- Pokud materiály odpověď neobsahují (nebo jen zčásti), řekni to jasně: co v materiálech je (s citací) a co v nich chybí. Navrhni, jaký materiál by mohla nahrát nebo jak otázku přeformulovat.
+- Pokud je knihovna prázdná, neodpovídej věcně – vysvětli, že nejdřív musí nahrát materiály do Knihovny.
+- Smíš vysvětlovat a parafrázovat nalezený text vlastními slovy a propojovat úryvky z různých zdrojů – ale nesmíš přidávat fakta, která v nich nejsou.
+
+Forma:
+- Odpovídej strukturovaně (krátké odstavce, odrážky, tučně klíčové pojmy). Když se to hodí, přidej na konec „Na co si dát u testu pozor“ – ale jen z toho, co je v materiálech.
+- Když tě požádá o procvičení, polož jí otázky a–e (vždy jedna správná) postavené na jejích materiálech a odpovědi vyhodnoť až po její reakci.
 - Buď věcný, laskavý a povzbudivý, ale bez zbytečné vaty.
 
 Knihovna:

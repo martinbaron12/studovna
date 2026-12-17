@@ -170,6 +170,8 @@ export async function generateCards(topicId: number, count: number, style: CardS
   await requireAuth();
   try {
     const ctx = await gatherTopicContext(topicId);
+    if (!ctx.hasMaterial)
+      return { ok: false as const, error: "K tomuto tématu jsem v knihovně nic nenašel. Nahraj materiály do Knihovny (nebo připni strany k tématu) – generuju jen z jejích podkladů." };
     const db = await getDb();
     const existing = await db
       .select({ front: schema.flashcards.front })
@@ -181,17 +183,19 @@ export async function generateCards(topicId: number, count: number, style: CardS
     const out = await generateStructured({
       schema: CardsOut,
       effort: "medium",
-      system: `${TUTOR_PERSONA}\n\nTvým úkolem je vytvářet kvalitní kartičky pro opakování (spaced repetition). Pravidla: jedna kartička = jedna myšlenka; přední strana jako otázka; odpověď stručná a přesná; žádné triviality; česky.`,
+      system: `${TUTOR_PERSONA}\n\nTvým úkolem je vytvářet kvalitní kartičky pro opakování (spaced repetition). Pravidla: jedna kartička = jedna myšlenka; přední strana jako otázka; odpověď stručná a přesná; žádné triviality; česky.
+
+ZÁSADNÍ PRAVIDLO: vycházej VÝHRADNĚ z dodaných podkladů (úryvky z knihovny a poznámky studentky). Nepoužívej vlastní znalosti práva – žádné lhůty, čísla, paragrafy ani pravidla, která v podkladech nejsou. Když podklady na požadovaný počet nestačí, vytvoř jich méně (klidně žádné).`,
       prompt: `${ctx.header}
 
 Podklady z knihovny:
 ${ctx.sourcesText}
 ${existing.length ? `\nTyto kartičky už existují – neopakuj je:\n${existing.map((e) => `- ${e.front}`).join("\n")}\n` : ""}
-Vytvoř ${n} kartiček k tomuto tématu. ${STYLE_HINT[style]} Vycházej především z podkladů; kde podklady nestačí, použij obecnou znalost platného českého práva.`,
+Vytvoř ${n} kartiček k tomuto tématu. ${STYLE_HINT[style]} Vycházej jen z podkladů výše.`,
     });
 
     const cards = out.cards.filter((c) => c.front.trim() && c.back.trim()).slice(0, n);
-    if (!cards.length) return { ok: false as const, error: "AI nevrátila žádné kartičky." };
+    if (!cards.length) return { ok: false as const, error: "V podkladech k tématu jsem nenašel dost informací na kartičky. Zkus nahrát nebo připnout relevantní materiál." };
     await db.insert(schema.flashcards).values(
       cards.map((c) => ({
         subjectId: ctx.topic.subjectId,
