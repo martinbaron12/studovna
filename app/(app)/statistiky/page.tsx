@@ -290,10 +290,13 @@ function Timeline({ today, target, exam, finish }: { today: string; target: stri
 
 function Marker({ at, label, tone, below }: { at: string; label: string; tone: "ink" | "brand" | "ok" | "bad"; below?: boolean }) {
   const colors = { ink: "bg-ink", brand: "bg-brand-500", ok: "bg-ok", bad: "bg-bad" };
+  // u krajů osy zarovnat popisek dovnitř, ať nepřeteče mimo kartu
+  const pct = parseFloat(at);
+  const align = pct < 15 ? "-left-1.5" : pct > 85 ? "right-0 text-right" : "left-0 -translate-x-1/2";
   return (
     <div className="absolute top-1/2 -translate-y-1/2" style={{ left: at }}>
       <div className={`w-3 h-3 -ml-1.5 rounded-full ring-2 ring-surface ${colors[tone]}`} />
-      <span className={`absolute ${below ? "top-4" : "bottom-4"} -translate-x-1/2 whitespace-nowrap text-[11px] text-ink-2`}>{label}</span>
+      <span className={`absolute ${below ? "top-4" : "bottom-4"} ${align} whitespace-nowrap text-[11px] text-ink-2`}>{label}</span>
     </div>
   );
 }

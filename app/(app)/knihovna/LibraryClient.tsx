@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Check, ClipboardPaste, FileText, ListChecks, Search, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, ChevronDown, ClipboardPaste, FileText, Pencil, Plus, Search, Trash2, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -11,7 +11,7 @@ import Excerpt from "@/components/Excerpt";
 import Picker, { type PickerOption } from "@/components/Picker";
 import { ACCEPT, extractFile, fileKind, stripExt } from "@/components/extract";
 import { useToast } from "@/components/Toast";
-import { Badge, Button, Card, EmptyState, Field, Modal, ProgressBar, Segmented, inputClass } from "@/components/ui";
+import { Badge, Button, Card, Field, Modal, ProgressBar, Segmented, inputClass } from "@/components/ui";
 import type { BookKind, LiteratureItem } from "@/db/schema";
 import type { LibraryHit } from "@/lib/search";
 import { kindForItem, suggestSyllabusItem } from "@/lib/literature";
@@ -32,6 +32,24 @@ type Book = {
   createdAt: string;
 };
 type SubjectLite = { id: number; name: string; emoji: string };
+
+type Category = "sylabus" | "podpurny";
+
+const SUPPORT_KINDS: BookKind[] = ["notes", "book", "law", "other"];
+
+function CategorySwitch({ value, onChange, size }: { value: Category; onChange: (c: Category) => void; size?: "sm" | "md" }) {
+  return (
+    <Segmented<Category>
+      size={size}
+      value={value}
+      onChange={onChange}
+      options={[
+        { value: "sylabus", label: "Literatura podle sylabu" },
+        { value: "podpurny", label: "Podpůrný dokument" },
+      ]}
+    />
+  );
+}
 
 const LIT_GROUP: Record<LiteratureItem["kind"], string> = {
   povinná: "Povinná literatura",
@@ -70,7 +88,7 @@ function SyllabusPicker({
     <Picker<string>
       value={value}
       onChange={onChange}
-      emptyLabel="— není ze sylabu (podpůrný materiál) —"
+      placeholder="Vyber položku ze sylabu…"
       options={literatureOptions(literature, books, selfId)}
       searchable
       searchPlaceholder="Hledat – název, číslo zákona…"
@@ -98,6 +116,8 @@ export default function LibraryClient({
   const [searching, setSearching] = useState(false);
   const [editing, setEditing] = useState<Book | null>(null);
   const [preset, setPreset] = useState<string | null>(null);
+  const [uploadMode, setUploadMode] = useState<Category | null>(null);
+  const [showMissing, setShowMissing] = useState(false);
 
   const mine = books.filter((b) => !b.subjectId || b.subjectId === subjectId);
   const others = books.filter((b) => b.subjectId && b.subjectId !== subjectId);
@@ -121,6 +141,14 @@ export default function LibraryClient({
     [books, literature],
   );
   const litDone = litStatus.filter((l) => l.books.length).length;
+  const litTitles = new Set(literature.map((l) => l.title));
+  const support = mine.filter((b) => !b.syllabusItem || !litTitles.has(b.syllabusItem));
+  const missing = litStatus.filter((l) => !l.books.length);
+  const openUpload = (mode: Category | null, item: string | null = null) => {
+    setPreset(item);
+    setUploadMode(mode);
+    setUploadOpen(true);
+  };
 
   return (
     <div className="space-y-6">
@@ -137,7 +165,7 @@ export default function LibraryClient({
             className={inputClass + " pl-9 h-11"}
           />
         </form>
-        <Button variant="primary" size="lg" onClick={() => setUploadOpen(true)}>
+        <Button variant="primary" size="lg" onClick={() => openUpload(null)}>
           <Upload className="w-4 h-4" /> Nahrát materiály
         </Button>
       </div>
@@ -179,108 +207,91 @@ export default function LibraryClient({
         <p className="text-sm text-warn bg-warn-bg rounded-xl px-4 py-2.5">Některá kniha se ještě nahrává – nezavírej okno, dokud nahrávání nedoběhne.</p>
       )}
 
-      {mine.length === 0 ? (
-        <Card>
-          <EmptyState
-            icon="📚"
-            title="Knihovna je zatím prázdná"
-            action={
-              <Button variant="primary" onClick={() => setUploadOpen(true)}>
-                <Upload className="w-4 h-4" /> Nahrát první materiál
-              </Button>
-            }
-          >
-            Nahraj učebnice, zákony (třeba z e-Sbírky nebo zakonyprolidi.cz jako PDF), skripta nebo jakékoli podpůrné materiály – PDF, Word, PowerPoint, text, nebo jen vložený text. Zpracuje se přímo v prohlížeči a na server se ukládá jen text, ne soubor. AI lektor odpovídá výhradně z těchto materiálů.
-          </EmptyState>
-        </Card>
-      ) : (
-        <div className="space-y-5">
-          {[
-            { title: "Literatura a zákony", items: mine.filter((b) => b.kind === "book" || b.kind === "law") },
-            { title: "Skripta a podpůrné materiály", items: mine.filter((b) => b.kind === "notes" || b.kind === "other") },
-          ]
-            .filter((g) => g.items.length)
-            .map((g) => (
-              <section key={g.title}>
-                <h2 className="mb-2 text-[13px] font-semibold uppercase tracking-wide text-ink-3">
-                  {g.title} <span className="font-normal">({g.items.length})</span>
-                </h2>
-                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                  {g.items.map((b) => (
-                    <BookCard key={b.id} b={b} onEdit={() => setEditing(b)} />
-                  ))}
-                </div>
-              </section>
-            ))}
-        </div>
-      )}
-
-      {others.length > 0 && (
-        <details className="group">
-          <summary className="cursor-pointer text-sm text-ink-3 hover:text-ink">Knihy u jiných předmětů ({others.length})</summary>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {others.map((b) => (
-              <BookCard key={b.id} b={b} onEdit={() => setEditing(b)} />
-            ))}
-          </div>
-        </details>
-      )}
-
       {litStatus.length > 0 && (
-        <Card className="p-5">
-          <div className="flex items-baseline gap-2">
-            <h2 className="font-semibold flex-1">Literatura a předpisy podle sylabu</h2>
-            <span className="text-[13px] text-ink-3">
+        <Card className="p-4 sm:p-5">
+          <div className="flex items-center gap-3">
+            <h2 className="font-semibold flex-1">Literatura podle sylabu</h2>
+            <span className="text-[13px] text-ink-3 tabular-nums">
               {litDone}/{litStatus.length} nahráno
             </span>
           </div>
-          <p className="text-[13px] text-ink-2 mt-0.5 mb-3">
-            Materiál k položce přiřadíš při nahrávání nebo přes „Upravit“ u materiálu – název souboru nehraje roli. AI lektor pak ví, že jde o literaturu ze sylabu.
-          </p>
-          <ul className="grid gap-x-6 gap-y-1.5 md:grid-cols-2">
-            {litStatus.map((l) => {
-              const have = l.books.length > 0;
-              return (
-                <li key={l.title} className="group flex items-start gap-2 text-[13px]">
-                  <span className={`mt-0.5 w-4 h-4 shrink-0 rounded-full grid place-items-center ${have ? "bg-ok text-white" : "border border-line"}`}>
-                    {have && <Check className="w-3 h-3" strokeWidth={3} />}
-                  </span>
-                  <span className={`flex-1 ${have ? "text-ink" : "text-ink-2"}`}>
-                    {l.title}
-                    {l.note && <span className="text-ink-3"> · {l.note}</span>}
-                    <Badge tone={l.kind === "povinná" ? "brand" : "neutral"} className="ml-1.5 align-middle">
-                      {l.kind}
-                    </Badge>
-                    {have && (
-                      <span className="block text-[12px] text-ink-3">
-                        →{" "}
-                        {l.books.map((b, i) => (
-                          <span key={b.id}>
-                            {i > 0 && ", "}
-                            <Link href={`/knihovna/${b.id}`} className="hover:text-brand-600 hover:underline">
-                              {b.title}
-                            </Link>
-                          </span>
-                        ))}
+          <ProgressBar value={litDone} max={litStatus.length} className="mt-2" />
+
+          {litDone > 0 && (
+            <ul className="mt-3 grid gap-x-4 lg:grid-cols-2">
+              {litStatus
+                .filter((l) => l.books.length)
+                .flatMap((l) => l.books.map((b) => ({ b, l })))
+                .map(({ b, l }) => (
+                  <BookRow key={b.id} b={b} sub={`${l.title}${l.note ? ` · ${l.note}` : ""}`} onEdit={() => setEditing(b)} />
+                ))}
+            </ul>
+          )}
+
+          {missing.length > 0 && (
+            <div className="mt-3 border-t border-line pt-2">
+              <button
+                onClick={() => setShowMissing((v) => !v)}
+                className="flex w-full items-center gap-1.5 rounded-lg px-1 py-1.5 text-[13px] text-ink-2 hover:text-ink"
+              >
+                <ChevronDown className={`h-4 w-4 transition-transform ${showMissing || litDone === 0 ? "" : "-rotate-90"}`} />
+                Ještě chybí ({missing.length})
+              </button>
+              {(showMissing || litDone === 0) && (
+                <ul className="mt-1 grid gap-x-4 lg:grid-cols-2">
+                  {missing.map((l) => (
+                    <li key={l.title} className="group flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] hover:bg-surface-2">
+                      <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-line" />
+                      <span className="min-w-0 flex-1 truncate text-ink-2" title={l.title}>
+                        {l.title}
+                        {l.note && <span className="text-ink-3"> · {l.note}</span>}
                       </span>
-                    )}
-                  </span>
-                  {!have && (
-                    <button
-                      onClick={() => {
-                        setPreset(l.title);
-                        setUploadOpen(true);
-                      }}
-                      className="shrink-0 text-[12px] text-brand-600 hover:underline sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
-                    >
-                      Nahrát
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+                      <Badge tone={l.kind === "povinná" ? "brand" : "neutral"} className="shrink-0">
+                        {l.kind}
+                      </Badge>
+                      <button onClick={() => openUpload("sylabus", l.title)} className="shrink-0 font-medium text-brand-600 hover:underline">
+                        Nahrát
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </Card>
+      )}
+
+      <Card className="p-4 sm:p-5">
+        <div className="flex items-center gap-3">
+          <h2 className="font-semibold flex-1">
+            Podpůrné materiály <span className="font-normal text-ink-3">({support.length})</span>
+          </h2>
+          <Button size="sm" variant="ghost" onClick={() => openUpload("podpurny")}>
+            <Plus className="h-4 w-4" /> Přidat
+          </Button>
+        </div>
+        {support.length === 0 ? (
+          <p className="mt-2 text-[13px] text-ink-3">
+            Skripta, výpisky, prezentace z přednášek, články, vzorové testy – cokoli mimo literaturu ze sylabu. AI lektor z nich taky čerpá, ale literaturu ze sylabu bere jako hlavní zdroj.
+          </p>
+        ) : (
+          <ul className="mt-2 grid gap-x-4 lg:grid-cols-2">
+            {support.map((b) => (
+              <BookRow key={b.id} b={b} sub={[KIND_META[b.kind].label, b.author].filter(Boolean).join(" · ")} onEdit={() => setEditing(b)} />
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      {others.length > 0 && (
+        <details className="group">
+          <summary className="cursor-pointer text-sm text-ink-3 hover:text-ink">Materiály u jiných předmětů ({others.length})</summary>
+          <ul className="mt-2 grid gap-x-4 lg:grid-cols-2">
+            {others.map((b) => (
+              <BookRow key={b.id} b={b} sub={KIND_META[b.kind].label} onEdit={() => setEditing(b)} />
+            ))}
+          </ul>
+        </details>
       )}
 
       <UploadModal
@@ -288,63 +299,56 @@ export default function LibraryClient({
         onClose={() => {
           setUploadOpen(false);
           setPreset(null);
+          setUploadMode(null);
         }}
         subjectId={subjectId}
         subjects={subjects}
         literature={literature}
         books={books}
         preset={preset}
+        mode={uploadMode}
       />
       {editing && <EditBookModal book={editing} subjects={subjects} literature={literature} books={books} onClose={() => setEditing(null)} />}
     </div>
   );
 }
 
-function BookCard({ b, onEdit }: { b: Book; onEdit: () => void }) {
+function BookRow({ b, sub, onEdit }: { b: Book; sub: string; onEdit: () => void }) {
   const Icon = KIND_META[b.kind].icon;
   const scanned = b.pageCount > 0 && b.emptyPages / b.pageCount > 0.3;
   return (
-    <Card className="p-4 flex flex-col">
-      <div className="flex items-start gap-3">
-        <span className="w-10 h-12 shrink-0 rounded-lg bg-brand-50 text-brand-700 grid place-items-center">
-          <Icon className="w-5 h-5" />
+    <li className="group flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-surface-2">
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-700">
+        <Icon className="h-4 w-4" />
+      </span>
+      <Link href={`/knihovna/${b.id}`} className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium group-hover:text-brand-600">{b.title}</span>
+        <span className="block truncate text-[12px] text-ink-3" title={sub}>
+          {sub}
         </span>
-        <div className="flex-1 min-w-0">
-          <Link href={`/knihovna/${b.id}`} className="font-semibold leading-snug hover:text-brand-600 line-clamp-2">
-            {b.title}
-          </Link>
-          {b.author && <p className="text-[12px] text-ink-3 truncate">{b.author}</p>}
-          <div className="mt-1.5 flex flex-wrap gap-1.5">
-            <Badge>{KIND_META[b.kind].label}</Badge>
-            {b.syllabusItem && (
-              <Badge tone="brand" title={b.syllabusItem}>
-                <ListChecks className="w-3 h-3" /> sylabus
-              </Badge>
-            )}
-            <Badge>{b.pageCount} s.</Badge>
-            {b.status === "uploading" && <Badge tone="warn">nahrává se {Math.round((b.pagesIndexed / Math.max(1, b.pageCount)) * 100)} %</Badge>}
-          </div>
-        </div>
-      </div>
+      </Link>
       {scanned && (
-        <p className="mt-3 flex gap-1.5 text-[12px] text-warn">
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-          {b.emptyPages} stran bez textu – nejspíš sken. Tyto strany nejdou prohledávat.
-        </p>
+        <span title={`${b.emptyPages} stran bez textu – nejspíš sken, nejdou prohledávat`} className="text-warn">
+          <AlertTriangle className="h-4 w-4" />
+        </span>
       )}
-      <div className="mt-auto pt-3 flex gap-2">
-        <Link href={`/knihovna/${b.id}`} className="h-8 px-3 inline-flex items-center rounded-lg text-[13px] font-medium bg-brand-50 text-brand-700 hover:bg-brand-100">
-          Otevřít
-        </Link>
-        <Button size="sm" variant="ghost" onClick={onEdit}>
-          Upravit
-        </Button>
-      </div>
-    </Card>
+      {b.status === "uploading" ? (
+        <Badge tone="warn">{Math.round((b.pagesIndexed / Math.max(1, b.pageCount)) * 100)} %</Badge>
+      ) : (
+        <span className="shrink-0 text-[12px] tabular-nums text-ink-3">{b.pageCount} s.</span>
+      )}
+      <button
+        onClick={onEdit}
+        aria-label={`Upravit ${b.title}`}
+        className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-surface hover:text-ink sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+      >
+        <Pencil className="h-4 w-4" />
+      </button>
+    </li>
   );
 }
 
-type QueueItem = { file: File; title: string; author: string; kind: BookKind; syllabusItem: string | null };
+type QueueItem = { file: File; title: string; author: string; kind: BookKind; cat: Category; syllabusItem: string | null };
 
 function guessKind(name: string): BookKind {
   const n = normalizeForSearch(name);
@@ -361,6 +365,7 @@ function UploadModal({
   literature,
   books,
   preset,
+  mode,
 }: {
   open: boolean;
   onClose: () => void;
@@ -370,6 +375,8 @@ function UploadModal({
   books: Book[];
   /** Položka sylabu, pro kterou se nahrává (z tlačítka „Nahrát“ v seznamu literatury). */
   preset: string | null;
+  /** Výchozí kategorie (tlačítko „Přidat“ u podpůrných materiálů / „Nahrát“ u položky sylabu). */
+  mode: Category | null;
 }) {
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [target, setTarget] = useState<number | null>(subjectId);
@@ -397,14 +404,16 @@ function UploadModal({
       ...q,
       ...ok.map((f) => {
         const guessed = guessKind(f.name);
-        const item = preset ?? suggestSyllabusItem(f.name, literature);
+        const item = mode === "podpurny" ? null : (preset ?? suggestSyllabusItem(f.name, literature));
         const itemKind = kindForItem(literature.find((l) => l.title === item));
+        const cat: Category = mode ?? (item ? "sylabus" : "podpurny");
         return {
           file: f,
           title: stripExt(f.name),
           author: "",
-          kind: itemKind ?? (fileKind(f) === "pdf" || guessed !== "book" ? guessed : ("other" as BookKind)),
-          syllabusItem: item,
+          kind: cat === "sylabus" && itemKind ? itemKind : fileKind(f) === "pdf" ? guessed : guessed === "book" ? ("notes" as BookKind) : guessed,
+          cat,
+          syllabusItem: cat === "sylabus" ? item : null,
         };
       }),
     ]);
@@ -412,7 +421,18 @@ function UploadModal({
 
   function setItem(i: number, item: string | null) {
     const itemKind = kindForItem(literature.find((l) => l.title === item));
-    setQueue((x) => x.map((y, j) => (j === i ? { ...y, syllabusItem: item, kind: itemKind ?? (item ? y.kind : y.kind === "book" || y.kind === "law" ? "other" : y.kind) } : y)));
+    setQueue((x) => x.map((y, j) => (j === i ? { ...y, syllabusItem: item, kind: itemKind ?? y.kind } : y)));
+  }
+
+  function setCat(i: number, cat: Category) {
+    setQueue((x) =>
+      x.map((y, j) => {
+        if (j !== i) return y;
+        if (cat === "podpurny") return { ...y, cat, syllabusItem: null, kind: y.kind === "book" || y.kind === "law" ? "notes" : y.kind };
+        const item = y.syllabusItem ?? suggestSyllabusItem(y.file.name, literature);
+        return { ...y, cat, syllabusItem: item, kind: kindForItem(literature.find((l) => l.title === item)) ?? y.kind };
+      }),
+    );
   }
 
   function addPasted() {
@@ -420,13 +440,15 @@ function UploadModal({
     if (text.length < 20) return toast("Vlož aspoň pár vět textu.", "bad");
     const title = pasteTitle.trim() || `Vložený text ${new Date().toLocaleDateString("cs-CZ")}`;
     const file = new File([text], `${title}.txt`, { type: "text/plain" });
-    setQueue((q) => [...q, { file, title, author: "", kind: "other", syllabusItem: preset }]);
+    setQueue((q) => [...q, { file, title, author: "", kind: preset ? "book" : "notes", cat: preset ? "sylabus" : "podpurny", syllabusItem: preset }]);
     setPasteText("");
     setPasteTitle("");
     setPasteOpen(false);
   }
 
   async function upload() {
+    const unassigned = queue.find((q) => q.cat === "sylabus" && !q.syllabusItem);
+    if (unassigned) return toast(`U „${unassigned.title}“ vyber položku ze sylabu, nebo ho dej mezi podpůrné dokumenty.`, "bad");
     setBusy(true);
     let ok = 0;
     for (const item of queue) {
@@ -440,7 +462,7 @@ function UploadModal({
           kind: item.kind,
           subjectId: target,
           fileName: item.file.name,
-          syllabusItem: item.syllabusItem,
+          syllabusItem: item.cat === "sylabus" ? item.syllabusItem : null,
           pageCount: pages.length,
         });
         // dávky max ~1,5 MB textu
@@ -581,27 +603,24 @@ function UploadModal({
                       placeholder="Název"
                       aria-label="Název"
                     />
-                    <div className="flex flex-wrap gap-2 items-center">
-                      <input
-                        value={q.author}
-                        onChange={(e) => setQueue((x) => x.map((y, j) => (j === i ? { ...y, author: e.target.value } : y)))}
-                        className={inputClass + " flex-1 min-w-[160px]"}
-                        placeholder="Autor (nepovinné)"
-                        aria-label="Autor"
-                      />
-                      <Segmented<BookKind>
-                        size="sm"
-                        value={q.kind}
-                        onChange={(k) => setQueue((x) => x.map((y, j) => (j === i ? { ...y, kind: k } : y)))}
-                        options={(Object.keys(KIND_META) as BookKind[]).map((k) => ({ value: k, label: KIND_META[k].label.split(" ")[0] }))}
-                      />
-                    </div>
-                    {literature.length > 0 && (
-                      <div className="flex items-center gap-2">
-                        <span className="text-[12px] text-ink-3 shrink-0">Ze sylabu:</span>
-                        <div className="flex-1 min-w-0">
-                          <SyllabusPicker value={q.syllabusItem} onChange={(v) => setItem(i, v)} literature={literature} books={books} />
-                        </div>
+                    {literature.length > 0 && <CategorySwitch size="sm" value={q.cat} onChange={(c) => setCat(i, c)} />}
+                    {q.cat === "sylabus" ? (
+                      <SyllabusPicker value={q.syllabusItem} onChange={(v) => setItem(i, v)} literature={literature} books={books} />
+                    ) : (
+                      <div className="flex flex-wrap gap-2 items-center">
+                        <input
+                          value={q.author}
+                          onChange={(e) => setQueue((x) => x.map((y, j) => (j === i ? { ...y, author: e.target.value } : y)))}
+                          className={inputClass + " flex-1 min-w-[160px]"}
+                          placeholder="Autor / zdroj (nepovinné)"
+                          aria-label="Autor"
+                        />
+                        <Segmented<BookKind>
+                          size="sm"
+                          value={q.kind}
+                          onChange={(k) => setQueue((x) => x.map((y, j) => (j === i ? { ...y, kind: k } : y)))}
+                          options={SUPPORT_KINDS.map((k) => ({ value: k, label: KIND_META[k].label.split(" ")[0] }))}
+                        />
                       </div>
                     )}
                   </li>
@@ -642,6 +661,7 @@ function EditBookModal({
   const [kind, setKind] = useState<BookKind>(book.kind);
   const [subjectId, setSubjectId] = useState<number | null>(book.subjectId);
   const [syllabusItem, setSyllabusItem] = useState<string | null>(book.syllabusItem);
+  const [cat, setCat] = useState<Category>(book.syllabusItem && literature.some((l) => l.title === book.syllabusItem) ? "sylabus" : "podpurny");
   const router = useRouter();
   const toast = useToast();
   return (
@@ -667,7 +687,8 @@ function EditBookModal({
           <Button
             variant="primary"
             onClick={async () => {
-              await updateBook(book.id, { title, author, kind, subjectId, syllabusItem });
+              if (cat === "sylabus" && !syllabusItem) return toast("Vyber položku ze sylabu, nebo materiál dej mezi podpůrné.", "bad");
+              await updateBook(book.id, { title, author, kind, subjectId, syllabusItem: cat === "sylabus" ? syllabusItem : null });
               toast("Uloženo", "ok");
               onClose();
               router.refresh();
@@ -686,6 +707,11 @@ function EditBookModal({
           <input value={author} onChange={(e) => setAuthor(e.target.value)} className={inputClass} />
         </Field>
         {literature.length > 0 && (
+          <Field label="Kategorie">
+            <CategorySwitch value={cat} onChange={setCat} />
+          </Field>
+        )}
+        {literature.length > 0 && cat === "sylabus" && (
           <Field label="Položka sylabu">
             <SyllabusPicker
               value={syllabusItem}
