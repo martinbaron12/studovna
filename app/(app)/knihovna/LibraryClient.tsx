@@ -1,0 +1,507 @@
+"use client";
+
+import { AlertTriangle, Check, FileText, Search, Trash2, Upload } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import { addBookPages, createBook, deleteBook, finishBook, searchEverything, updateBook } from "@/app/actions/books";
+import { KIND_META } from "@/components/bookKinds";
+import Excerpt from "@/components/Excerpt";
+import Picker from "@/components/Picker";
+import { extractPdf } from "@/components/pdf";
+import { useToast } from "@/components/Toast";
+import { Badge, Button, Card, EmptyState, Field, Modal, ProgressBar, Segmented, inputClass } from "@/components/ui";
+import type { BookKind, LiteratureItem } from "@/db/schema";
+import type { LibraryHit } from "@/lib/search";
+import { normalizeForSearch } from "@/lib/text";
+
+type Book = {
+  id: number;
+  title: string;
+  author: string;
+  kind: BookKind;
+  subjectId: number | null;
+  pageCount: number;
+  pagesIndexed: number;
+  emptyPages: number;
+  charCount: number;
+  status: "uploading" | "ready";
+  createdAt: string;
+};
+type SubjectLite = { id: number; name: string; emoji: string };
+
+
+export default function LibraryClient({
+  subjectId,
+  subjects,
+  books,
+  literature,
+}: {
+  subjectId: number;
+  subjects: SubjectLite[];
+  books: Book[];
+  literature: LiteratureItem[];
+}) {
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<{ q: string; hits: LibraryHit[] } | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [editing, setEditing] = useState<Book | null>(null);
+
+  const mine = books.filter((b) => !b.subjectId || b.subjectId === subjectId);
+  const others = books.filter((b) => b.subjectId && b.subjectId !== subjectId);
+
+  async function search(e?: React.FormEvent) {
+    e?.preventDefault();
+    const q = query.trim();
+    if (q.length < 2) return setResults(null);
+    setSearching(true);
+    const res = await searchEverything(q, { subjectId });
+    setResults({ q, hits: res.hits });
+    setSearching(false);
+  }
+
+  // Které tituly ze sylabu už jsou nahrané (hrubé porovnání slov)
+  const litStatus = useMemo(() => {
+    const bookWords = books.map((b) => new Set(normalizeForSearch(`${b.title} ${b.author}`).split(/[^a-z0-9]+/).filter((w) => w.length > 3)));
+    return literature
+      .filter((l) => l.kind !== "jiná")
+      .map((l) => {
+        const words = normalizeForSearch(l.title)
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length > 3);
+        const lawNo = l.title.match(/^(\d+\/\d{4})/)?.[1];
+        const have = books.some((b, i) => {
+          if (lawNo && b.title.includes(lawNo)) return true;
+          const hits = words.filter((w) => bookWords[i].has(w)).length;
+          return words.length > 0 && hits / words.length >= 0.5;
+        });
+        return { ...l, have };
+      });
+  }, [books, literature]);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap gap-2">
+        <form onSubmit={search} className="relative flex-1 min-w-[240px]">
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
+          <input
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              if (!e.target.value.trim()) setResults(null);
+            }}
+            placeholder="Hledat ve všech knihách – pojem, věta, § 1724…"
+            className={inputClass + " pl-9 h-11"}
+          />
+        </form>
+        <Button variant="primary" size="lg" onClick={() => setUploadOpen(true)}>
+          <Upload className="w-4 h-4" /> Nahrát PDF
+        </Button>
+      </div>
+
+      {results && (
+        <Card className="p-4 sm:p-5">
+          <div className="flex items-center gap-2 mb-3">
+            <h2 className="font-semibold flex-1">
+              Výsledky pro „{results.q}“ <span className="text-ink-3 font-normal">({results.hits.length})</span>
+            </h2>
+            <Link href={`/zeptej-se?q=${encodeURIComponent(results.q)}`} className="text-[13px] text-brand-600 hover:underline">
+              Zeptat se AI →
+            </Link>
+          </div>
+          {searching ? (
+            <p className="text-sm text-ink-3">Hledám…</p>
+          ) : results.hits.length === 0 ? (
+            <p className="text-sm text-ink-3">Nic nenalezeno. Zkus jiné slovo nebo kratší tvar.</p>
+          ) : (
+            <ul className="divide-y divide-line">
+              {results.hits.map((h) => (
+                <li key={h.pageId} className="py-3">
+                  <Link href={`/knihovna/${h.bookId}?strana=${h.pageNo}&q=${encodeURIComponent(results.q)}`} className="block group">
+                    <p className="text-[13px] font-medium text-ink-2 group-hover:text-brand-600">
+                      {h.bookTitle} · s. {h.label}
+                    </p>
+                    <p className="mt-1 text-sm text-ink-2 line-clamp-3">
+                      <Excerpt text={h.excerpt} marks={h.marks} />
+                    </p>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
+
+      {books.some((b) => b.status === "uploading") && (
+        <p className="text-sm text-warn bg-warn-bg rounded-xl px-4 py-2.5">Některá kniha se ještě nahrává – nezavírej okno, dokud nahrávání nedoběhne.</p>
+      )}
+
+      {mine.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon="📚"
+            title="Knihovna je zatím prázdná"
+            action={
+              <Button variant="primary" onClick={() => setUploadOpen(true)}>
+                <Upload className="w-4 h-4" /> Nahrát první PDF
+              </Button>
+            }
+          >
+            Nahraj učebnice, zákony (třeba z e-Sbírky nebo zakonyprolidi.cz jako PDF) nebo skripta. Text se zpracuje přímo v prohlížeči a na server se ukládá jen text, ne soubor.
+          </EmptyState>
+        </Card>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {mine.map((b) => (
+            <BookCard key={b.id} b={b} onEdit={() => setEditing(b)} />
+          ))}
+        </div>
+      )}
+
+      {others.length > 0 && (
+        <details className="group">
+          <summary className="cursor-pointer text-sm text-ink-3 hover:text-ink">Knihy u jiných předmětů ({others.length})</summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {others.map((b) => (
+              <BookCard key={b.id} b={b} onEdit={() => setEditing(b)} />
+            ))}
+          </div>
+        </details>
+      )}
+
+      {litStatus.length > 0 && (
+        <Card className="p-5">
+          <h2 className="font-semibold">Literatura a předpisy podle sylabu</h2>
+          <p className="text-[13px] text-ink-2 mt-0.5 mb-3">Zelená fajfka = vypadá to, že už ji máš nahranou.</p>
+          <ul className="grid gap-x-6 gap-y-1.5 md:grid-cols-2">
+            {litStatus.map((l) => (
+              <li key={l.title} className="flex items-start gap-2 text-[13px]">
+                <span className={`mt-0.5 w-4 h-4 shrink-0 rounded-full grid place-items-center ${l.have ? "bg-ok text-white" : "border border-line"}`}>
+                  {l.have && <Check className="w-3 h-3" strokeWidth={3} />}
+                </span>
+                <span className={l.have ? "text-ink" : "text-ink-2"}>
+                  {l.title}
+                  {l.note && <span className="text-ink-3"> · {l.note}</span>}
+                  <Badge tone={l.kind === "povinná" ? "brand" : "neutral"} className="ml-1.5 align-middle">
+                    {l.kind}
+                  </Badge>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} subjectId={subjectId} subjects={subjects} />
+      {editing && <EditBookModal book={editing} subjects={subjects} onClose={() => setEditing(null)} />}
+    </div>
+  );
+}
+
+function BookCard({ b, onEdit }: { b: Book; onEdit: () => void }) {
+  const Icon = KIND_META[b.kind].icon;
+  const scanned = b.pageCount > 0 && b.emptyPages / b.pageCount > 0.3;
+  return (
+    <Card className="p-4 flex flex-col">
+      <div className="flex items-start gap-3">
+        <span className="w-10 h-12 shrink-0 rounded-lg bg-brand-50 text-brand-700 grid place-items-center">
+          <Icon className="w-5 h-5" />
+        </span>
+        <div className="flex-1 min-w-0">
+          <Link href={`/knihovna/${b.id}`} className="font-semibold leading-snug hover:text-brand-600 line-clamp-2">
+            {b.title}
+          </Link>
+          {b.author && <p className="text-[12px] text-ink-3 truncate">{b.author}</p>}
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <Badge>{KIND_META[b.kind].label}</Badge>
+            <Badge>{b.pageCount} s.</Badge>
+            {b.status === "uploading" && <Badge tone="warn">nahrává se {Math.round((b.pagesIndexed / Math.max(1, b.pageCount)) * 100)} %</Badge>}
+          </div>
+        </div>
+      </div>
+      {scanned && (
+        <p className="mt-3 flex gap-1.5 text-[12px] text-warn">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          {b.emptyPages} stran bez textu – nejspíš sken. Tyto strany nejdou prohledávat.
+        </p>
+      )}
+      <div className="mt-auto pt-3 flex gap-2">
+        <Link href={`/knihovna/${b.id}`} className="h-8 px-3 inline-flex items-center rounded-lg text-[13px] font-medium bg-brand-50 text-brand-700 hover:bg-brand-100">
+          Otevřít
+        </Link>
+        <Button size="sm" variant="ghost" onClick={onEdit}>
+          Upravit
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+type QueueItem = { file: File; title: string; author: string; kind: BookKind };
+
+function guessKind(name: string): BookKind {
+  const n = normalizeForSearch(name);
+  if (/zakon|zakonik|sb\b|\d+_\d{4}|\d+-\d{4}/.test(n)) return "law";
+  if (/skript|poznam|vypisk/.test(n)) return "notes";
+  return "book";
+}
+
+function UploadModal({ open, onClose, subjectId, subjects }: { open: boolean; onClose: () => void; subjectId: number; subjects: SubjectLite[] }) {
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [target, setTarget] = useState<number | null>(subjectId);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<{ file: string; phase: string; done: number; total: number } | null>(null);
+  const [drag, setDrag] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const toast = useToast();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (!busy) return;
+    const h = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", h);
+    return () => window.removeEventListener("beforeunload", h);
+  }, [busy]);
+
+  function addFiles(files: FileList | File[]) {
+    const pdfs = [...files].filter((f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf"));
+    if (pdfs.length < [...files].length) toast("Podporované jsou jen soubory PDF.", "bad");
+    setQueue((q) => [
+      ...q,
+      ...pdfs.map((f) => ({
+        file: f,
+        title: f.name.replace(/\.pdf$/i, "").replace(/[_]+/g, " ").trim(),
+        author: "",
+        kind: guessKind(f.name),
+      })),
+    ]);
+  }
+
+  async function upload() {
+    setBusy(true);
+    let ok = 0;
+    for (const item of queue) {
+      try {
+        setProgress({ file: item.title, phase: "Čtu PDF", done: 0, total: 1 });
+        const { pages, title } = await extractPdf(item.file, (done, total) => setProgress({ file: item.title, phase: "Čtu PDF", done, total }));
+        const finalTitle = item.title || title || item.file.name;
+        const bookId = await createBook({
+          title: finalTitle,
+          author: item.author,
+          kind: item.kind,
+          subjectId: target,
+          fileName: item.file.name,
+          pageCount: pages.length,
+        });
+        // dávky max ~1,5 MB textu
+        let batch: typeof pages = [];
+        let size = 0;
+        let sent = 0;
+        const flush = async () => {
+          if (!batch.length) return;
+          await addBookPages(bookId, batch);
+          sent += batch.length;
+          setProgress({ file: finalTitle, phase: "Indexuji", done: sent, total: pages.length });
+          batch = [];
+          size = 0;
+        };
+        for (const p of pages) {
+          batch.push(p);
+          size += p.text.length * 2;
+          if (batch.length >= 60 || size > 1_500_000) await flush();
+        }
+        await flush();
+        await finishBook(bookId);
+        const empty = pages.filter((p) => p.text.trim().length < 20).length;
+        if (empty / Math.max(1, pages.length) > 0.3)
+          toast(`„${finalTitle}“: ${empty} stran bez textu – PDF je asi naskenované, tyto strany nepůjde prohledávat.`, "bad");
+        ok++;
+      } catch (e) {
+        console.error(e);
+        toast(`„${item.title}“ se nepodařilo nahrát: ${e instanceof Error ? e.message : "chyba"}`, "bad");
+      }
+    }
+    setBusy(false);
+    setProgress(null);
+    setQueue([]);
+    if (ok) {
+      toast(`Nahráno ${ok} ${ok === 1 ? "PDF" : "PDF souborů"} 📚`, "ok");
+      onClose();
+      router.refresh();
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={() => !busy && onClose()}
+      title="Nahrát PDF"
+      size="lg"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            Zrušit
+          </Button>
+          <Button variant="primary" onClick={upload} disabled={!queue.length} loading={busy}>
+            Nahrát {queue.length > 1 ? `(${queue.length})` : ""}
+          </Button>
+        </>
+      }
+    >
+      {progress ? (
+        <div className="py-6 space-y-3">
+          <p className="font-medium">{progress.file}</p>
+          <p className="text-sm text-ink-2">
+            {progress.phase}… {progress.done}/{progress.total} stran
+          </p>
+          <ProgressBar value={progress.done} max={progress.total} />
+          <p className="text-[12px] text-ink-3">Velká kniha může trvat i minutu. Nezavírej prosím okno.</p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDrag(true);
+            }}
+            onDragLeave={() => setDrag(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDrag(false);
+              addFiles(e.dataTransfer.files);
+            }}
+            onClick={() => inputRef.current?.click()}
+            className={`cursor-pointer rounded-2xl border-2 border-dashed p-8 text-center transition-colors ${drag ? "border-brand-400 bg-brand-50" : "border-line hover:border-brand-300"}`}
+          >
+            <Upload className="w-8 h-8 mx-auto text-brand-500" />
+            <p className="mt-2 font-medium">Přetáhni sem PDF nebo klikni</p>
+            <p className="text-[13px] text-ink-3">Může jich být víc najednou. Text se čte v prohlížeči – soubor se nikam neposílá.</p>
+            <input ref={inputRef} type="file" accept="application/pdf,.pdf" multiple hidden onChange={(e) => e.target.files && addFiles(e.target.files)} />
+          </div>
+
+          {queue.length > 0 && (
+            <>
+              <ul className="space-y-3">
+                {queue.map((q, i) => (
+                  <li key={i} className="rounded-xl border border-line p-3 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <FileText className="w-4 h-4 text-ink-3 shrink-0" />
+                      <span className="text-[12px] text-ink-3 truncate flex-1">
+                        {q.file.name} · {(q.file.size / 1024 / 1024).toFixed(1)} MB
+                      </span>
+                      <button onClick={() => setQueue((x) => x.filter((_, j) => j !== i))} className="text-ink-3 hover:text-bad" aria-label="Odebrat">
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <input
+                      value={q.title}
+                      onChange={(e) => setQueue((x) => x.map((y, j) => (j === i ? { ...y, title: e.target.value } : y)))}
+                      className={inputClass}
+                      placeholder="Název"
+                      aria-label="Název"
+                    />
+                    <div className="flex flex-wrap gap-2 items-center">
+                      <input
+                        value={q.author}
+                        onChange={(e) => setQueue((x) => x.map((y, j) => (j === i ? { ...y, author: e.target.value } : y)))}
+                        className={inputClass + " flex-1 min-w-[160px]"}
+                        placeholder="Autor (nepovinné)"
+                        aria-label="Autor"
+                      />
+                      <Segmented<BookKind>
+                        size="sm"
+                        value={q.kind}
+                        onChange={(k) => setQueue((x) => x.map((y, j) => (j === i ? { ...y, kind: k } : y)))}
+                        options={(Object.keys(KIND_META) as BookKind[]).map((k) => ({ value: k, label: KIND_META[k].label.split(" ")[0] }))}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              <Field label="Předmět">
+                <Picker
+                  value={target}
+                  onChange={setTarget}
+                  emptyLabel="Všechny předměty (sdílené)"
+                  options={subjects.map((s) => ({ value: s.id, label: s.name, emoji: s.emoji }))}
+                  className={inputClass + " h-10"}
+                />
+              </Field>
+            </>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function EditBookModal({ book, subjects, onClose }: { book: Book; subjects: SubjectLite[]; onClose: () => void }) {
+  const [title, setTitle] = useState(book.title);
+  const [author, setAuthor] = useState(book.author);
+  const [kind, setKind] = useState<BookKind>(book.kind);
+  const [subjectId, setSubjectId] = useState<number | null>(book.subjectId);
+  const router = useRouter();
+  const toast = useToast();
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Upravit knihu"
+      footer={
+        <>
+          <Button
+            variant="danger"
+            className="mr-auto"
+            onClick={async () => {
+              if (!confirm(`Smazat „${book.title}“ z knihovny? Připnuté strany u témat se odepnou.`)) return;
+              await deleteBook(book.id);
+              toast("Smazáno", "ok");
+              onClose();
+              router.refresh();
+            }}
+          >
+            <Trash2 className="w-4 h-4" /> Smazat
+          </Button>
+          <Button
+            variant="primary"
+            onClick={async () => {
+              await updateBook(book.id, { title, author, kind, subjectId });
+              toast("Uloženo", "ok");
+              onClose();
+              router.refresh();
+            }}
+          >
+            Uložit
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <Field label="Název">
+          <input value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} />
+        </Field>
+        <Field label="Autor">
+          <input value={author} onChange={(e) => setAuthor(e.target.value)} className={inputClass} />
+        </Field>
+        <Field label="Typ">
+          <Segmented<BookKind> value={kind} onChange={setKind} options={(Object.keys(KIND_META) as BookKind[]).map((k) => ({ value: k, label: KIND_META[k].label }))} />
+        </Field>
+        <Field label="Předmět">
+          <Picker
+            value={subjectId}
+            onChange={setSubjectId}
+            emptyLabel="Všechny předměty (sdílené)"
+            options={subjects.map((s) => ({ value: s.id, label: s.name, emoji: s.emoji }))}
+            className={inputClass + " h-10"}
+          />
+        </Field>
+        <p className="text-[12px] text-ink-3">
+          {book.pageCount} stran · {Math.round(book.charCount / 1000)} tis. znaků textu
+          {book.emptyPages > 0 && ` · ${book.emptyPages} stran bez textu`}
+        </p>
+      </div>
+    </Modal>
+  );
+}

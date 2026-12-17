@@ -1,0 +1,37 @@
+import "server-only";
+
+import { eq } from "drizzle-orm";
+
+import { getDb, schema } from "@/db";
+
+export type AppSettings = {
+  dailyGoalMin: number;
+  focusMin: number;
+  breakMin: number;
+  newCardsPerDay: number;
+  name: string;
+};
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  dailyGoalMin: 90,
+  focusMin: 25,
+  breakMin: 5,
+  newCardsPerDay: 30,
+  name: "",
+};
+
+export async function getSettings(): Promise<AppSettings> {
+  const db = await getDb();
+  const [row] = await db.select().from(schema.settings).where(eq(schema.settings.key, "app"));
+  return { ...DEFAULT_SETTINGS, ...((row?.value as Partial<AppSettings>) ?? {}) };
+}
+
+export async function saveSettings(patch: Partial<AppSettings>) {
+  const db = await getDb();
+  const next = { ...(await getSettings()), ...patch };
+  await db
+    .insert(schema.settings)
+    .values({ key: "app", value: next })
+    .onConflictDoUpdate({ target: schema.settings.key, set: { value: next } });
+  return next;
+}

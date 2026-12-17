@@ -1,0 +1,125 @@
+"use server";
+
+import { and, eq, sql } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+
+import { getDb, schema } from "@/db";
+import { BOOK_KINDS, type BookKind } from "@/db/schema";
+import { requireAuth } from "@/lib/auth";
+import { searchLibrary, searchNotes } from "@/lib/search";
+import { normalizeForSearch } from "@/lib/text";
+
+const BookMeta = z.object({
+  title: z.string().trim().min(1).max(300),
+  author: z.string().trim().max(300).default(""),
+  kind: z.enum(BOOK_KINDS),
+  subjectId: z.number().int().positive().nullable(),
+  fileName: z.string().max(300).default(""),
+  pageCount: z.number().int().min(0).max(20000),
+});
+
+export async function createBook(meta: z.input<typeof BookMeta>) {
+  await requireAuth();
+  const m = BookMeta.parse(meta);
+  const db = await getDb();
+  const [b] = await db.insert(schema.books).values({ ...m, status: "uploading" }).returning({ id: schema.books.id });
+  return b.id;
+}
+
+const Pages = z
+  .array(
+    z.object({
+      pageNo: z.number().int().positive(),
+      label: z.string().max(40).default(""),
+      text: z.string().max(60_000),
+    }),
+  )
+  .max(200);
+
+/** Dávka stran (texty se z PDF tahají v prohlížeči). */
+export async function addBookPages(bookId: number, pages: z.input<typeof Pages>) {
+  await requireAuth();
+  const list = Pages.parse(pages);
+  if (!list.length) return;
+  const db = await getDb();
+  await db
+    .insert(schema.bookPages)
+    .values(
+      list.map((p) => ({
+        bookId,
+        pageNo: p.pageNo,
+        label: p.label,
+        text: p.text,
+        searchText: normalizeForSearch(p.text),
+      })),
+    )
+    .onConflictDoUpdate({
+      target: [schema.bookPages.bookId, schema.bookPages.pageNo],
+      set: { text: sql`excluded.text`, searchText: sql`excluded.search_text`, label: sql`excluded.label` },
+    });
+  const empty = list.filter((p) => p.text.trim().length < 20).length;
+  const chars = list.reduce((a, p) => a + p.text.length, 0);
+  await db
+    .update(schema.books)
+    .set({
+      pagesIndexed: sql`${schema.books.pagesIndexed} + ${list.length}`,
+      emptyPages: sql`${schema.books.emptyPages} + ${empty}`,
+      charCount: sql`${schema.books.charCount} + ${chars}`,
+    })
+    .where(eq(schema.books.id, bookId));
+}
+
+export async function finishBook(bookId: number) {
+  await requireAuth();
+  const db = await getDb();
+  const [{ n }] = await db
+    .select({ n: sql<number>`count(*)`.mapWith(Number) })
+    .from(schema.bookPages)
+    .where(eq(schema.bookPages.bookId, bookId));
+  await db.update(schema.books).set({ status: "ready", pagesIndexed: n }).where(eq(schema.books.id, bookId));
+  revalidatePath("/", "layout");
+}
+
+export async function updateBook(bookId: number, data: { title?: string; author?: string; kind?: BookKind; subjectId?: number | null }) {
+  await requireAuth();
+  const db = await getDb();
+  await db
+    .update(schema.books)
+    .set({
+      ...(data.title?.trim() ? { title: data.title.trim() } : {}),
+      ...(data.author !== undefined ? { author: data.author.trim() } : {}),
+      ...(data.kind && BOOK_KINDS.includes(data.kind) ? { kind: data.kind } : {}),
+      ...(data.subjectId !== undefined ? { subjectId: data.subjectId } : {}),
+    })
+    .where(eq(schema.books.id, bookId));
+  revalidatePath("/", "layout");
+}
+
+export async function deleteBook(bookId: number) {
+  await requireAuth();
+  const db = await getDb();
+  await db.delete(schema.books).where(eq(schema.books.id, bookId));
+  revalidatePath("/", "layout");
+}
+
+export async function searchEverything(query: string, opts: { subjectId?: number | null; bookId?: number | null } = {}) {
+  await requireAuth();
+  const q = query.trim();
+  if (q.length < 2) return { hits: [], notes: [] };
+  const [hits, notes] = await Promise.all([
+    searchLibrary(q, { subjectId: opts.subjectId, bookId: opts.bookId, limit: 30, windowSize: 600 }),
+    opts.bookId ? Promise.resolve([]) : searchNotes(q, opts.subjectId, 6),
+  ]);
+  return { hits, notes };
+}
+
+export async function getBookPage(bookId: number, pageNo: number) {
+  await requireAuth();
+  const db = await getDb();
+  const [p] = await db
+    .select({ pageNo: schema.bookPages.pageNo, label: schema.bookPages.label, text: schema.bookPages.text })
+    .from(schema.bookPages)
+    .where(and(eq(schema.bookPages.bookId, bookId), eq(schema.bookPages.pageNo, pageNo)));
+  return p ?? null;
+}

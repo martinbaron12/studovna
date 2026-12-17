@@ -1,0 +1,170 @@
+"use client";
+
+import { ChevronLeft, ChevronRight, MessageCircle, Search, X } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+
+import { searchEverything } from "@/app/actions/books";
+import { KIND_META } from "@/components/bookKinds";
+import Excerpt from "@/components/Excerpt";
+import { Badge, Card, inputClass } from "@/components/ui";
+import type { BookKind } from "@/db/schema";
+import type { LibraryHit } from "@/lib/search";
+
+type Props = {
+  book: { id: number; title: string; author: string; kind: BookKind; pageCount: number };
+  page: { pageNo: number; label: string; text: string; marks: [number, number][] };
+  query: string;
+};
+
+export default function ReaderClient({ book, page, query }: Props) {
+  const router = useRouter();
+  const [q, setQ] = useState(query);
+  const [hits, setHits] = useState<LibraryHit[] | null>(null);
+  const [jump, setJump] = useState(String(page.pageNo));
+  const go = (n: number, keepQ = query) =>
+    router.push(`/knihovna/${book.id}?strana=${Math.max(1, Math.min(book.pageCount, n))}${keepQ ? `&q=${encodeURIComponent(keepQ)}` : ""}`);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (e.key === "ArrowLeft" && page.pageNo > 1) go(page.pageNo - 1);
+      if (e.key === "ArrowRight" && page.pageNo < book.pageCount) go(page.pageNo + 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  // při otevření s dotazem rovnou ukázat výsledky v knize
+  useEffect(() => {
+    if (!query) return;
+    let cancelled = false;
+    searchEverything(query, { bookId: book.id }).then((r) => !cancelled && setHits(r.hits));
+    return () => {
+      cancelled = true;
+    };
+  }, [query, book.id]);
+
+  async function search(e: React.FormEvent) {
+    e.preventDefault();
+    if (q.trim().length < 2) return;
+    const r = await searchEverything(q, { bookId: book.id });
+    setHits(r.hits);
+  }
+
+  const askPrompt = `Vysvětli mi obsah strany ${page.label} z knihy „${book.title}“ (book_id ${book.id}, pageNo ${page.pageNo}) – shrň hlavní myšlenky srozumitelně a uveď související paragrafy.`;
+
+  return (
+    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="min-w-0">
+        <nav className="text-[13px] text-ink-3 mb-2">
+          <Link href="/knihovna" className="hover:text-brand-600">
+            Knihovna
+          </Link>{" "}
+          /
+        </nav>
+        <div className="flex flex-wrap items-start gap-3 mb-4">
+          <div className="flex-1 min-w-0">
+            <h1 className="font-serif text-2xl sm:text-3xl font-semibold tracking-tight">{book.title}</h1>
+            <p className="mt-1 text-sm text-ink-2 flex items-center gap-2">
+              <Badge>{KIND_META[book.kind].label}</Badge>
+              {book.author}
+            </p>
+          </div>
+        </div>
+
+        <div className="sticky top-14 lg:top-0 z-10 -mx-1 px-1 py-2 bg-bg/90 backdrop-blur flex items-center gap-2">
+          <button
+            onClick={() => go(page.pageNo - 1)}
+            disabled={page.pageNo <= 1}
+            className="w-9 h-9 grid place-items-center rounded-xl border border-line bg-surface hover:border-brand-300 disabled:opacity-40"
+            aria-label="Předchozí strana"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              go(Number(jump) || 1);
+            }}
+            className="flex items-center gap-1.5 text-sm text-ink-2"
+          >
+            <input value={jump} onChange={(e) => setJump(e.target.value.replace(/\D/g, ""))} className={inputClass + " w-16 h-9 text-center"} aria-label="Strana" inputMode="numeric" />
+            <span>/ {book.pageCount}</span>
+          </form>
+          <button
+            onClick={() => go(page.pageNo + 1)}
+            disabled={page.pageNo >= book.pageCount}
+            className="w-9 h-9 grid place-items-center rounded-xl border border-line bg-surface hover:border-brand-300 disabled:opacity-40"
+            aria-label="Další strana"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+          {page.label !== String(page.pageNo) && <span className="text-[12px] text-ink-3">tištěná strana {page.label}</span>}
+          <Link
+            href={`/zeptej-se?q=${encodeURIComponent(askPrompt)}`}
+            className="ml-auto h-9 px-3 inline-flex items-center gap-1.5 rounded-xl bg-brand-50 text-brand-700 text-[13px] font-medium hover:bg-brand-100"
+          >
+            <MessageCircle className="w-4 h-4" /> <span className="hidden sm:inline">Vysvětli tuto stranu</span>
+          </Link>
+        </div>
+
+        <Card className="mt-2 p-5 sm:p-8">
+          {page.text.trim() ? (
+            <div className="font-serif text-[16px] leading-[1.75] text-ink">
+              <Excerpt text={page.text} marks={page.marks} />
+            </div>
+          ) : (
+            <p className="text-sm text-ink-3 py-10 text-center">Na této straně není žádný text (prázdná strana nebo sken).</p>
+          )}
+        </Card>
+        <p className="mt-2 text-[12px] text-ink-3 text-center">Tip: listuj šipkami ← →</p>
+      </div>
+
+      <aside className="space-y-4">
+        <Card className="p-4">
+          <form onSubmit={search} className="relative">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Hledat v této knize…" className={inputClass + " pl-9 pr-8"} />
+            {hits && (
+              <button
+                type="button"
+                onClick={() => {
+                  setHits(null);
+                  setQ("");
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-3 hover:text-ink"
+                aria-label="Zrušit hledání"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </form>
+          {hits && (
+            <ul className="mt-3 space-y-1 max-h-[60vh] overflow-y-auto">
+              {hits.length === 0 && <li className="text-[13px] text-ink-3">Nic nenalezeno.</li>}
+              {hits
+                .slice()
+                .sort((a, b) => a.pageNo - b.pageNo)
+                .map((h) => (
+                  <li key={h.pageId}>
+                    <button
+                      onClick={() => go(h.pageNo, q)}
+                      className={`w-full text-left rounded-lg px-2.5 py-2 hover:bg-surface-2 ${h.pageNo === page.pageNo ? "bg-brand-50" : ""}`}
+                    >
+                      <span className="block text-[12px] font-semibold text-ink-2">s. {h.label}</span>
+                      <span className="block text-[12px] text-ink-2 line-clamp-3">
+                        <Excerpt text={h.excerpt.slice(0, 260)} marks={h.marks.filter((m) => m[1] <= 260)} />
+                      </span>
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          )}
+        </Card>
+      </aside>
+    </div>
+  );
+}
