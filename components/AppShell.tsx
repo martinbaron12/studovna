@@ -15,9 +15,10 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState, useTransition, type ReactNode } from "react";
+import { useEffect, useState, useTransition, type ReactNode } from "react";
 
 import { logout } from "@/app/actions/auth";
+import { recordNav } from "./nav-history";
 import { selectSubject } from "@/app/actions/subjects";
 import { daysUntil } from "@/lib/dates";
 import CommandPalette from "./CommandPalette";
@@ -63,6 +64,9 @@ export default function AppShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  useEffect(() => {
+    recordNav(window.location.pathname + window.location.search);
+  }, [pathname]);
   const [pending, startTransition] = useTransition();
   const [moreOpen, setMoreOpen] = useState(false);
   const [timerOpen, setTimerOpen] = useState(false);

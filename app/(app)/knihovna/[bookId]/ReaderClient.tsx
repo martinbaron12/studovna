@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { searchEverything } from "@/app/actions/books";
+import BackLink from "@/components/BackLink";
 import { KIND_META } from "@/components/bookKinds";
 import Excerpt from "@/components/Excerpt";
 import { Badge, Card, inputClass } from "@/components/ui";
@@ -59,12 +60,7 @@ export default function ReaderClient({ book, page, query }: Props) {
   return (
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
       <div className="min-w-0">
-        <nav className="text-[13px] text-ink-3 mb-2">
-          <Link href="/knihovna" className="hover:text-brand-600">
-            Knihovna
-          </Link>{" "}
-          /
-        </nav>
+        <BackLink href="/knihovna" label="Knihovna" className="mb-2" />
         <div className="flex flex-wrap items-start gap-3 mb-4">
           <div className="flex-1 min-w-0">
             <h1 className="font-serif text-2xl sm:text-3xl font-semibold tracking-tight">{book.title}</h1>

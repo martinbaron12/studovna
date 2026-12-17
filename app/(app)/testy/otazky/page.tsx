@@ -1,6 +1,7 @@
 import { asc, eq } from "drizzle-orm";
 
 import { getDb, schema } from "@/db";
+import BackLink from "@/components/BackLink";
 import { PageHeader } from "@/components/ui";
 import { getCurrentSubject } from "@/lib/subject";
 import QuestionBank from "./QuestionBank";
@@ -13,6 +14,7 @@ export default async function OtazkyPage() {
   const qs = await db.select().from(schema.questions).where(eq(schema.questions.subjectId, subject.id)).orderBy(asc(schema.questions.id));
   return (
     <>
+      <BackLink href="/testy" label="Testy" className="mb-2" />
       <PageHeader title="Banka otázek" subtitle={`${qs.length} otázek · ${subject.name}`} />
       <QuestionBank
         subjectId={subject.id}

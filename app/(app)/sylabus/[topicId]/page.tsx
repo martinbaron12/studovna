@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import BackLink from "@/components/BackLink";
 import { getDb, schema } from "@/db";
 import { fmtRelative } from "@/lib/dates";
 import { searchLibrary } from "@/lib/search";
@@ -87,9 +88,7 @@ export default async function TopicPage({ params }: { params: Promise<{ topicId:
   return (
     <div>
       <nav className="flex items-center gap-2 text-[13px] text-ink-3 mb-3">
-        <Link href="/sylabus" className="hover:text-brand-600">
-          Sylabus
-        </Link>
+        <BackLink href={`/sylabus#okruh-${section?.id}`} label="Sylabus" />
         <span>/</span>
         <Link href={`/sylabus#okruh-${section?.id}`} className="hover:text-brand-600 truncate">
           {section ? `${section.number}. ${section.title}` : ""}

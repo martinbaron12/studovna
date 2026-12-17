@@ -1,12 +1,13 @@
 "use client";
 
-import { ArrowUp, BookOpen, Check, Copy, MessageCircle, NotebookPen, Plus, Search, Square, Trash2, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, BookOpen, Check, Copy, MessageCircle, NotebookPen, Plus, Search, Square, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { appendToNotes, deleteChat } from "@/app/actions/chat";
 import Markdown, { segmentsToMarkdown } from "@/components/Markdown";
+import { usePrevUrl } from "@/components/nav-history";
 import Picker from "@/components/Picker";
 import { useToast } from "@/components/Toast";
 import { useTopicsList } from "@/components/TopicsContext";
@@ -53,6 +54,8 @@ export default function ChatClient({
   const [input, setInput] = useState("");
   const [chatId, setChatId] = useState(initialChatId);
   const [topic, setTopic] = useState(initialTopic);
+  const prevUrl = usePrevUrl();
+  const back = backTarget(prevUrl, topic);
   const [busy, setBusy] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -178,6 +181,14 @@ export default function ChatClient({
 
       <div className="min-w-0 flex flex-col min-h-[calc(100dvh-9rem)] lg:min-h-[calc(100dvh-5rem)]">
         <div className="flex items-center gap-2 mb-4">
+          {back && (
+            <Link
+              href={back.href}
+              className="h-9 pl-2 pr-3 rounded-xl text-[13px] font-medium text-ink-2 hover:bg-surface-2 hover:text-ink flex items-center gap-1.5 shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" /> {back.label}
+            </Link>
+          )}
           <button onClick={() => setListOpen(true)} className="lg:hidden h-9 px-3 rounded-xl border border-line text-[13px] flex items-center gap-1.5">
             <MessageCircle className="w-4 h-4" /> Rozhovory
           </button>
@@ -420,4 +431,26 @@ function SaveToNotes({ defaultTopic, markdown, onClose, onSaved }: { defaultTopi
       />
     </Modal>
   );
+}
+
+/** Kam vede „Zpět“ v chatu: na stránku, odkud přišla (téma, kniha, knihovna…), jinak na téma z kontextu. */
+function backTarget(prev: string | null, topic: { id: number; title: string } | null): { href: string; label: string } | null {
+  if (prev && !prev.startsWith("/zeptej-se")) {
+    const label = prev.startsWith("/sylabus/")
+      ? "Zpět na téma"
+      : prev.startsWith("/knihovna/")
+        ? "Zpět do knihy"
+        : prev.startsWith("/knihovna")
+          ? "Knihovna"
+          : prev.startsWith("/testy")
+            ? "Zpět na test"
+            : prev.startsWith("/karticky")
+              ? "Kartičky"
+              : prev.startsWith("/sylabus")
+                ? "Sylabus"
+                : "Zpět";
+    return { href: prev, label };
+  }
+  if (topic) return { href: `/sylabus/${topic.id}`, label: "Zpět na téma" };
+  return null;
 }
