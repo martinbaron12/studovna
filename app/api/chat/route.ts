@@ -27,6 +27,8 @@ const Body = z.object({
   message: z.string().trim().min(1).max(20000),
   subjectId: z.number().int().positive().nullable().optional(),
   topicId: z.number().int().positive().nullable().optional(),
+  /** Omezení na vybrané dokumenty; [] = celá knihovna, vynecháno = ponechat uložené u rozhovoru. */
+  bookIds: z.array(z.number().int().positive()).max(100).optional(),
 });
 
 const SearchInput = z.object({
@@ -93,15 +95,19 @@ export async function POST(req: Request) {
   let chatId = body.chatId ?? null;
   let subjectId: number | null = body.subjectId ?? (await getCurrentSubject())?.id ?? null;
   let topicId = body.topicId ?? null;
+  let scope: number[] = body.bookIds ?? [];
   if (chatId) {
     const [chat] = await db.select().from(schema.chats).where(eq(schema.chats.id, chatId));
     if (!chat) return Response.json({ error: "Konverzace neexistuje" }, { status: 404 });
     subjectId = chat.subjectId;
     topicId = chat.topicId;
+    if (body.bookIds === undefined) scope = chat.bookIds ?? [];
+    else if (JSON.stringify(body.bookIds) !== JSON.stringify(chat.bookIds ?? []))
+      await db.update(schema.chats).set({ bookIds: body.bookIds }).where(eq(schema.chats.id, chatId));
   } else {
     const [chat] = await db
       .insert(schema.chats)
-      .values({ subjectId, topicId, title: truncate(body.message.replace(/\s+/g, " "), 70) })
+      .values({ subjectId, topicId, bookIds: scope, title: truncate(body.message.replace(/\s+/g, " "), 70) })
       .returning({ id: schema.chats.id });
     chatId = chat.id;
   }
@@ -114,7 +120,7 @@ export async function POST(req: Request) {
   await db.insert(schema.chatMessages).values({ chatId, role: "user", text: body.message });
   await db.update(schema.chats).set({ updatedAt: new Date() }).where(eq(schema.chats.id, chatId));
 
-  const system = await buildSystem(subjectId);
+  const system = await buildSystem(subjectId, scope);
   const topicContext = topicId ? await buildTopicContext(topicId) : "";
 
   // Předchozí kola posíláme jen jako text (bez starých výsledků hledání) –
@@ -180,7 +186,7 @@ export async function POST(req: Request) {
           const results: BetaToolResultBlockParam[] = [];
           for (const tu of toolUses) {
             if (tu.type !== "tool_use") continue;
-            results.push(await runTool(tu.id, tu.name, tu.input, { subjectId, sources, searches, send }));
+            results.push(await runTool(tu.id, tu.name, tu.input, { subjectId, scope, sources, searches, send }));
           }
           messages.push({ role: "user", content: results });
         }
@@ -243,6 +249,8 @@ async function runTool(
   input: unknown,
   ctx: {
     subjectId: number | null;
+    /** Vybrané dokumenty ([] = celá knihovna). */
+    scope: number[];
     sources: (ChatSource & { order: number })[];
     searches: string[];
     send: (e: Event) => void;
@@ -258,11 +266,13 @@ async function runTool(
   if (name === "search_library") {
     const p = SearchInput.safeParse(input);
     if (!p.success) return fail(`Neplatný vstup: ${JSON.stringify(input)}. Očekávám {"query": string, "book_id"?: number}.`);
+    if (p.data.book_id && ctx.scope.length && !ctx.scope.includes(p.data.book_id))
+      return fail(`Dokument book_id ${p.data.book_id} není mezi dokumenty, které studentka pro tuto otázku vybrala. Hledej jen ve vybraných.`);
     ctx.searches.push(p.data.query);
     ctx.send({ type: "status", text: `Hledám: „${p.data.query}“` });
     const [hits, notes] = await Promise.all([
-      searchLibrary(p.data.query, { subjectId: ctx.subjectId, bookId: p.data.book_id, limit: 6 }),
-      p.data.book_id ? Promise.resolve([]) : searchNotes(p.data.query, ctx.subjectId, 2),
+      searchLibrary(p.data.query, { subjectId: ctx.subjectId, bookId: p.data.book_id, bookIds: ctx.scope, limit: 6 }),
+      p.data.book_id || ctx.scope.length ? Promise.resolve([]) : searchNotes(p.data.query, ctx.subjectId, 2),
     ]);
     if (!hits.length && !notes.length) {
       return {
@@ -314,6 +324,8 @@ async function runTool(
   if (name === "read_pages") {
     const p = ReadInput.safeParse(input);
     if (!p.success) return fail(`Neplatný vstup: ${JSON.stringify(input)}.`);
+    if (ctx.scope.length && !ctx.scope.includes(p.data.book_id))
+      return fail(`Dokument book_id ${p.data.book_id} není mezi dokumenty, které studentka pro tuto otázku vybrala.`);
     const res = await readPages(p.data.book_id, p.data.from_page, p.data.to_page);
     if (!res || !res.pages.length) return fail("Kniha nebo strany nenalezeny.");
     ctx.send({ type: "status", text: `Čtu: ${truncate(res.book.title, 40)}, s. ${res.pages[0].label || res.pages[0].pageNo}–${res.pages.at(-1)!.label || res.pages.at(-1)!.pageNo}` });
@@ -342,7 +354,7 @@ async function runTool(
   return fail(`Neznámý nástroj ${name}.`);
 }
 
-async function buildSystem(subjectId: number | null) {
+async function buildSystem(subjectId: number | null, scope: number[] = []) {
   const db = await getDb();
   const books = await db
     .select({ id: schema.books.id, title: schema.books.title, kind: schema.books.kind, pages: schema.books.pageCount, subjectId: schema.books.subjectId, syllabusItem: schema.books.syllabusItem })
@@ -372,14 +384,19 @@ async function buildSystem(subjectId: number | null) {
     }
   }
 
-  const relevant = books.filter((b) => !subjectId || !b.subjectId || b.subjectId === subjectId);
+  const inSubject = books.filter((b) => !subjectId || !b.subjectId || b.subjectId === subjectId);
+  const scoped = scope.length ? books.filter((b) => scope.includes(b.id)) : [];
+  const relevant = scoped.length ? scoped : inSubject;
   const describe = (b: (typeof relevant)[number]) => {
     const item = literature.find((l) => l.title === b.syllabusItem);
     const tag = item ? `ZE SYLABU: „${item.title}“ – ${itemLabel(item)}` : "podpůrný materiál, není v seznamu literatury sylabu";
     return `- [book_id ${b.id}] ${b.title} (${KIND_LABEL[b.kind]}, ${b.pages} s.) – ${tag}`;
   };
-  const missing = literature.filter((l) => l.kind !== "jiná" && !relevant.some((b) => b.syllabusItem === l.title));
+  const missing = scoped.length ? [] : literature.filter((l) => l.kind !== "jiná" && !relevant.some((b) => b.syllabusItem === l.title));
   const library =
+    (scoped.length
+      ? `STUDENTKA OMEZILA ROZHOVOR NA TYTO DOKUMENTY – hledej a čti výhradně v nich (nástroje jiné ani nedovolí). Když v nich odpověď není, řekni to a případně navrhni, ať výběr dokumentů rozšíří.\n`
+      : "") +
     (relevant.length ? relevant.map(describe).join("\n") : "(zatím žádné nahrané materiály)") +
     (missing.length ? `\n\nLiteratura a předpisy ze sylabu, které zatím NEJSOU nahrané:\n${missing.map((l) => `- ${l.title} (${itemLabel(l)})`).join("\n")}` : "");
 

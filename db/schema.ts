@@ -284,6 +284,8 @@ export const chats = pgTable("chats", {
   subjectId: integer("subject_id").references(() => subjects.id, { onDelete: "set null" }),
   topicId: integer("topic_id").references(() => topics.id, { onDelete: "set null" }),
   title: text("title").notNull().default("Nový rozhovor"),
+  /** Na které dokumenty je rozhovor omezený (null / [] = celá knihovna). */
+  bookIds: jsonb("book_ids").$type<number[]>(),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });

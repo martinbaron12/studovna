@@ -1,13 +1,13 @@
 import { notFound } from "next/navigation";
 
-import { getChat, getChatList } from "@/lib/chat-data";
+import { getChat, getChatList, getScopeBooks } from "@/lib/chat-data";
 import { getCurrentSubject } from "@/lib/subject";
 import ChatClient from "../ChatClient";
 
 export default async function ChatPage({ params }: { params: Promise<{ chatId: string }> }) {
   const id = Number((await params).chatId);
   const subject = (await getCurrentSubject())!;
-  const [data, chats] = await Promise.all([getChat(id), getChatList(subject.id)]);
+  const [data, chats, books] = await Promise.all([getChat(id), getChatList(subject.id), getScopeBooks(subject.id, subject.literature)]);
   if (!data) notFound();
   return (
     <ChatClient
@@ -25,6 +25,8 @@ export default async function ChatPage({ params }: { params: Promise<{ chatId: s
       }))}
       topic={data.topic}
       autoSend={null}
+      books={books}
+      initialScope={(data.chat.bookIds ?? []).filter((id) => books.some((b) => b.id === id))}
     />
   );
 }

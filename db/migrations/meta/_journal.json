@@ -15,6 +15,13 @@
       "when": 1797535181437,
       "tag": "0001_book_syllabus_item",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797538580963,
+      "tag": "0002_chat_book_ids",
+      "breakpoints": true
     }
   ]
 }

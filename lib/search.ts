@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq, isNotNull, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 
 import { getDb, schema } from "@/db";
 import { bestWindow, normalizeForSearch, queryTerms, toTsQuery } from "./text";
@@ -21,7 +21,7 @@ export type LibraryHit = {
 
 export async function searchLibrary(
   query: string,
-  opts: { subjectId?: number | null; bookId?: number | null; limit?: number; windowSize?: number } = {},
+  opts: { subjectId?: number | null; bookId?: number | null; bookIds?: number[] | null; limit?: number; windowSize?: number } = {},
 ): Promise<LibraryHit[]> {
   const terms = queryTerms(query);
   const tsq = toTsQuery(terms);
@@ -31,6 +31,7 @@ export async function searchLibrary(
 
   const conditions = [sql`${schema.bookPages.tsv} @@ to_tsquery('simple', ${tsq})`];
   if (opts.bookId) conditions.push(eq(schema.bookPages.bookId, opts.bookId));
+  else if (opts.bookIds?.length) conditions.push(inArray(schema.bookPages.bookId, opts.bookIds));
   else if (opts.subjectId)
     conditions.push(sql`(${schema.books.subjectId} = ${opts.subjectId} OR ${schema.books.subjectId} IS NULL)`);
 

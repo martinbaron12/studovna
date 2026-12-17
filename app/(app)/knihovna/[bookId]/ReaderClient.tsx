@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, MessageCircle, Search, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, MessageCircle, Search, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -100,10 +100,17 @@ export default function ReaderClient({ book, page, query }: Props) {
           </button>
           {page.label !== String(page.pageNo) && <span className="text-[12px] text-ink-3">tištěná strana {page.label}</span>}
           <Link
-            href={`/zeptej-se?q=${encodeURIComponent(askPrompt)}`}
-            className="ml-auto h-9 px-3 inline-flex items-center gap-1.5 rounded-xl bg-brand-50 text-brand-700 text-[13px] font-medium hover:bg-brand-100"
+            href={`/zeptej-se?kniha=${book.id}`}
+            className="ml-auto h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface text-ink-2 text-[13px] font-medium hover:border-brand-300 hover:text-ink"
+            title="Otevře chat omezený jen na tento dokument"
           >
-            <MessageCircle className="w-4 h-4" /> <span className="hidden sm:inline">Vysvětli tuto stranu</span>
+            <MessageCircle className="w-4 h-4" /> <span className="hidden sm:inline">Zeptat se na dokument</span>
+          </Link>
+          <Link
+            href={`/zeptej-se?kniha=${book.id}&q=${encodeURIComponent(askPrompt)}`}
+            className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl bg-brand-50 text-brand-700 text-[13px] font-medium hover:bg-brand-100"
+          >
+            <Sparkles className="w-4 h-4" /> <span className="hidden sm:inline">Vysvětli tuto stranu</span>
           </Link>
         </div>
 

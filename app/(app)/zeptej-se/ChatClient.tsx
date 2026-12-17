@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { appendToNotes, deleteChat } from "@/app/actions/chat";
 import Markdown, { segmentsToMarkdown } from "@/components/Markdown";
+import DocScope, { type ScopeBook } from "@/components/DocScope";
 import { usePrevUrl } from "@/components/nav-history";
 import Picker from "@/components/Picker";
 import { useToast } from "@/components/Toast";
@@ -41,6 +42,8 @@ export default function ChatClient({
   initialMessages,
   topic: initialTopic,
   autoSend,
+  books,
+  initialScope,
 }: {
   subjectId: number;
   chats: { id: number; title: string; updatedAt: string }[];
@@ -48,12 +51,15 @@ export default function ChatClient({
   initialMessages: Msg[];
   topic: { id: number; title: string } | null;
   autoSend: string | null;
+  books: ScopeBook[];
+  initialScope: number[];
 }) {
   const router = useRouter();
   const [messages, setMessages] = useState<Msg[]>(initialMessages);
   const [input, setInput] = useState("");
   const [chatId, setChatId] = useState(initialChatId);
   const [topic, setTopic] = useState(initialTopic);
+  const [scope, setScope] = useState<number[]>(initialScope);
   const prevUrl = usePrevUrl();
   const back = backTarget(prevUrl, topic);
   const [busy, setBusy] = useState(false);
@@ -93,7 +99,7 @@ export default function ChatClient({
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chatId, message: msg, subjectId, topicId: topic?.id ?? null }),
+        body: JSON.stringify({ chatId, message: msg, subjectId, topicId: topic?.id ?? null, bookIds: scope }),
         signal: ctrl.signal,
       });
       if (!res.ok || !res.body) {
@@ -238,6 +244,7 @@ export default function ChatClient({
 
         <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] lg:bottom-0 z-20 mt-2 -mx-2 px-2 pt-2 pb-3 lg:pb-5 bg-bg">
           <div aria-hidden className="pointer-events-none absolute inset-x-0 -top-8 h-8 bg-gradient-to-t from-bg to-transparent" />
+          <DocScope books={books} value={scope} onChange={setScope} />
           {topic && (
             <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-brand-50 text-brand-700 pl-3 pr-1 h-7 text-[12px]">
               <BookOpen className="w-3.5 h-3.5" /> Kontext: {topic.title}
