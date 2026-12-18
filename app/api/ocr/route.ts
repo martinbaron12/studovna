@@ -1,13 +1,15 @@
 import Anthropic from "@anthropic-ai/sdk";
 
-import { AI_MODEL, FALLBACK, aiErrorMessage, ai } from "@/lib/ai";
-import { getSettings } from "@/lib/settings";
+import { aiErrorMessage, ai } from "@/lib/ai";
 
 /**
  * OCR jedné strany: prohlížeč pošle obrázek strany (JPEG), Claude přepíše text.
  * Strany se posílají po jedné – každý požadavek je malý a rychlý.
+ * Čte vždy levný Haiku (přepis textu nepotřebuje silnější model).
  */
 export const maxDuration = 120;
+
+const OCR_MODEL = "claude-haiku-5-5";
 
 const MAX_IMAGE = 4 * 1024 * 1024;
 
@@ -29,11 +31,9 @@ export async function POST(req: Request) {
   const buf = Buffer.from(await req.arrayBuffer());
   if (!buf.length || buf.length > MAX_IMAGE) return Response.json({ error: "Obrázek je moc velký." }, { status: 400 });
 
-  const { ocrModel } = await getSettings();
-  const haiku = ocrModel === "haiku";
   try {
     const res = await ai().beta.messages.create({
-      model: haiku ? "claude-haiku-5-5" : AI_MODEL,
+      model: OCR_MODEL,
       max_tokens: 12000,
       system: SYSTEM,
       thinking: { type: "adaptive" },
@@ -47,8 +47,6 @@ export async function POST(req: Request) {
           ],
         },
       ],
-      // Haiku záložní přepnutí na serveru nepodporuje
-      ...(haiku ? {} : FALLBACK),
     });
     if (res.stop_reason === "refusal") return Response.json({ error: "AI tuto stranu odmítla přečíst." }, { status: 422 });
     const text = res.content

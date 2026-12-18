@@ -3,7 +3,6 @@ import { desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { PageHeader } from "@/components/ui";
 import { nowMs } from "@/lib/dates";
-import { getSettings } from "@/lib/settings";
 import { getCurrentSubject, getSubjects } from "@/lib/subject";
 import LibraryClient from "./LibraryClient";
 
@@ -28,7 +27,6 @@ export default async function KnihovnaPage() {
         subjectId={subject.id}
         subjects={subjects.map((s) => ({ id: s.id, name: s.name, emoji: s.emoji }))}
         literature={subject.literature}
-        ocrModel={(await getSettings()).ocrModel}
         books={books.map((b) => ({
           id: b.id,
           title: b.title,

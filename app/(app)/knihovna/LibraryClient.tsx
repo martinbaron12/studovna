@@ -16,7 +16,6 @@ import { useToast } from "@/components/Toast";
 import { Badge, Button, Card, Field, Modal, ProgressBar, Segmented, inputClass } from "@/components/ui";
 import type { BookKind, LiteratureItem } from "@/db/schema";
 import type { LibraryHit } from "@/lib/search";
-import type { OcrModel } from "@/lib/settings";
 import { cleanPdfText } from "@/lib/text";
 import { kindForItem, suggestSyllabusItem } from "@/lib/literature";
 import { normalizeForSearch } from "@/lib/text";
@@ -108,13 +107,11 @@ export default function LibraryClient({
   subjects,
   books,
   literature,
-  ocrModel,
 }: {
   subjectId: number;
   subjects: SubjectLite[];
   books: Book[];
   literature: LiteratureItem[];
-  ocrModel: OcrModel;
 }) {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -313,7 +310,6 @@ export default function LibraryClient({
         books={books}
         preset={preset}
         mode={uploadMode}
-        ocrModel={ocrModel}
       />
       {editing && <EditBookModal book={editing} subjects={subjects} literature={literature} books={books} onClose={() => setEditing(null)} />}
     </div>
@@ -368,8 +364,8 @@ type QueueItem = {
   ocr: boolean;
 };
 
-/** Hrubý odhad ceny OCR za stranu (Kč) – podle modelu v Nastavení. */
-const OCR_PRICE: Record<OcrModel, string> = { opus: "≈ 1 Kč", haiku: "≈ 0,03 Kč" };
+/** Hrubý odhad ceny OCR (Claude Haiku) za stranu. */
+const OCR_PRICE = "≈ 0,03 Kč";
 
 function guessKind(name: string): BookKind {
   const n = normalizeForSearch(name);
@@ -387,9 +383,7 @@ function UploadModal({
   books,
   preset,
   mode,
-  ocrModel,
 }: {
-  ocrModel: OcrModel;
   open: boolean;
   onClose: () => void;
   subjectId: number;
@@ -747,8 +741,8 @@ function UploadModal({
                           </span>
                           <span className="block text-[12px] text-ink-3">
                             {q.images
-                              ? `AI přepíše text z ${q.images.length === 1 ? "fotky" : `${q.images.length} fotek`}, aby v nich šlo hledat a ptát se. ${OCR_PRICE[ocrModel]} za stranu.`
-                              : `Jen strany bez textové vrstvy (sken). U běžného PDF se nic neplatí. ${OCR_PRICE[ocrModel]} za naskenovanou stranu.`}
+                              ? `AI přepíše text z ${q.images.length === 1 ? "fotky" : `${q.images.length} fotek`}, aby v nich šlo hledat a ptát se. ${OCR_PRICE} za stranu.`
+                              : `Jen strany bez textové vrstvy (sken). U běžného PDF se nic neplatí. ${OCR_PRICE} za naskenovanou stranu.`}
                           </span>
                         </span>
                       </button>

@@ -152,7 +152,6 @@ export async function updateSettings(patch: Partial<AppSettings>) {
   if (patch.newCardsPerDay !== undefined) clean.newCardsPerDay = Math.max(0, Math.min(500, Math.round(patch.newCardsPerDay)));
   if (patch.name !== undefined) clean.name = patch.name.trim().slice(0, 60);
   if (patch.aiInstructions !== undefined) clean.aiInstructions = patch.aiInstructions.slice(0, 8000);
-  if (patch.ocrModel === "opus" || patch.ocrModel === "haiku") clean.ocrModel = patch.ocrModel;
   await saveSettings(clean);
   revalidatePath("/", "layout");
 }
