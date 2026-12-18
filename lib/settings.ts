@@ -12,7 +12,11 @@ export type AppSettings = {
   name: string;
   /** Vlastní pokyny pro AI lektora (jako „CLAUDE.md“) – píše je studentka v Nastavení. */
   aiInstructions: string;
+  /** Model pro čtení skenů (OCR): přesnější Opus, nebo levný Haiku. */
+  ocrModel: OcrModel;
 };
+
+export type OcrModel = "opus" | "haiku";
 
 export const DEFAULT_SETTINGS: AppSettings = {
   dailyGoalMin: 90,
@@ -21,6 +25,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   newCardsPerDay: 30,
   name: "",
   aiInstructions: "",
+  ocrModel: "opus",
 };
 
 export async function getSettings(): Promise<AppSettings> {

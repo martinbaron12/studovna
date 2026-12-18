@@ -7,9 +7,9 @@ import { useRef, useState } from "react";
 import { createSubject, deleteSubject, importSyllabus, selectSubject, updateSettings, updateSubject } from "@/app/actions/subjects";
 import { pdfToText } from "@/components/pdf";
 import { useToast } from "@/components/Toast";
-import { Badge, Button, Card, Field, Modal, inputClass } from "@/components/ui";
+import { Badge, Button, Card, Field, Modal, Segmented, inputClass } from "@/components/ui";
 import type { ExamInfo, LiteratureItem } from "@/db/schema";
-import type { AppSettings } from "@/lib/settings";
+import type { AppSettings, OcrModel } from "@/lib/settings";
 
 type Subject = {
   id: number;
@@ -48,6 +48,7 @@ export default function SettingsClient({
   const [instr, setInstr] = useState(settings.aiInstructions);
   const [instrSaving, setInstrSaving] = useState(false);
   const instrDirty = instr !== settings.aiInstructions;
+  const [ocrModel, setOcrModel] = useState<OcrModel>(settings.ocrModel);
 
   async function saveSettings() {
     await updateSettings(s);
@@ -243,6 +244,26 @@ export default function SettingsClient({
               </Button>
             )}
             <span className="ml-auto text-[12px] tabular-nums text-ink-3">{instr.length}/8000</span>
+          </div>
+          <div className="border-t border-line pt-3">
+            <Field
+              label="Čtení skenů a fotek (OCR)"
+              hint="Když nahraješ naskenované PDF nebo fotky stránek, AI z nich přepíše text. Přesnější model líp zvládne drobné písmo, tabulky a rukopis; levný stačí na čisté skeny."
+            >
+              <Segmented<OcrModel>
+                size="sm"
+                value={ocrModel}
+                onChange={async (v) => {
+                  setOcrModel(v);
+                  await updateSettings({ ocrModel: v });
+                  toast("Uloženo", "ok");
+                }}
+                options={[
+                  { value: "opus", label: "Přesné · ≈ 1 Kč/strana" },
+                  { value: "haiku", label: "Levné · ≈ 0,03 Kč/strana" },
+                ]}
+              />
+            </Field>
           </div>
           <p className="border-t border-line pt-3 text-[13px] text-ink-3">
             Model: <code className="text-[12px] bg-surface-2 px-1.5 py-0.5 rounded">{ai.model}</code>{" "}

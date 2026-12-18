@@ -28,6 +28,10 @@ export default async function BookPage({
     .select({ pageNo: schema.bookPages.pageNo, label: schema.bookPages.label, text: schema.bookPages.text })
     .from(schema.bookPages)
     .where(and(eq(schema.bookPages.bookId, bookId), eq(schema.bookPages.pageNo, pageNo)));
+  const [file] = await db
+    .select({ id: schema.bookFiles.id, name: schema.bookFiles.name, mime: schema.bookFiles.mime, size: schema.bookFiles.size, chunkCount: schema.bookFiles.chunkCount })
+    .from(schema.bookFiles)
+    .where(and(eq(schema.bookFiles.bookId, bookId), eq(schema.bookFiles.complete, true)));
   const q = sp.q ?? "";
   return (
     <ReaderClient
@@ -35,6 +39,7 @@ export default async function BookPage({
       book={{ id: book.id, title: book.title, author: book.author, kind: book.kind, pageCount: book.pageCount }}
       page={page ? { ...page, marks: q ? allMarks(page.text, q) : [] } : { pageNo, label: String(pageNo), text: "", marks: [] }}
       query={q}
+      file={file ?? null}
     />
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, MessageCircle, Search, Sparkles, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, MessageCircle, Search, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -9,7 +9,9 @@ import { searchEverything } from "@/app/actions/books";
 import BackLink from "@/components/BackLink";
 import { KIND_META } from "@/components/bookKinds";
 import Excerpt from "@/components/Excerpt";
-import { Badge, Card, inputClass } from "@/components/ui";
+import OriginalView from "@/components/OriginalView";
+import { saveOriginal, type StoredFile } from "@/components/originals";
+import { Badge, Card, Segmented, inputClass } from "@/components/ui";
 import type { BookKind } from "@/db/schema";
 import type { LibraryHit } from "@/lib/search";
 
@@ -17,10 +19,34 @@ type Props = {
   book: { id: number; title: string; author: string; kind: BookKind; pageCount: number };
   page: { pageNo: number; label: string; text: string; marks: [number, number][] };
   query: string;
+  /** Originální soubor (PDF, sken…), pokud je uložený. */
+  file: StoredFile | null;
 };
 
-export default function ReaderClient({ book, page, query }: Props) {
+type View = "text" | "original";
+const VIEW_KEY = "studovna:reader-view";
+
+export default function ReaderClient({ book, page, query, file }: Props) {
   const router = useRouter();
+  const [view, setViewState] = useState<View>("text");
+  const setView = (v: View) => {
+    setViewState(v);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {}
+  };
+  // po načtení: naposledy zvolený pohled; strana bez textu (sken) rovnou jako originál
+  useEffect(() => {
+    if (!file) return;
+    const t = setTimeout(() => {
+      let saved: string | null = null;
+      try {
+        saved = localStorage.getItem(VIEW_KEY);
+      } catch {}
+      if (saved === "original" || (!page.text.trim() && file.mime === "application/pdf")) setViewState("original");
+    }, 0);
+    return () => clearTimeout(t);
+  }, [file, page.text]);
   const [q, setQ] = useState(query);
   const [hits, setHits] = useState<LibraryHit[] | null>(null);
   const [jump, setJump] = useState(String(page.pageNo));
@@ -114,13 +140,44 @@ export default function ReaderClient({ book, page, query }: Props) {
           </Link>
         </div>
 
-        <Card className="mt-2 p-5 sm:p-8">
-          {page.text.trim() ? (
+        {file && (
+          <div className="mt-2 flex items-center gap-2">
+            <Segmented<View>
+              size="sm"
+              value={view}
+              onChange={setView}
+              options={[
+                { value: "text", label: "Text" },
+                { value: "original", label: "Originál" },
+              ]}
+            />
+            <button
+              type="button"
+              onClick={() => void saveOriginal(file)}
+              className="ml-auto inline-flex items-center gap-1.5 text-[13px] text-ink-2 hover:text-ink"
+              title={`${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB`}
+            >
+              <Download className="h-4 w-4" /> Stáhnout originál
+            </button>
+          </div>
+        )}
+
+        <Card className={`mt-2 ${view === "original" && file ? "p-2 sm:p-4" : "p-5 sm:p-8"}`}>
+          {view === "original" && file ? (
+            <OriginalView file={file} pageNo={page.pageNo} />
+          ) : page.text.trim() ? (
             <div className="font-serif text-[16px] leading-[1.75] text-ink">
               <Excerpt text={page.text} marks={page.marks} />
             </div>
           ) : (
-            <p className="text-sm text-ink-3 py-10 text-center">Na této straně není žádný text (prázdná strana nebo sken).</p>
+            <p className="text-sm text-ink-3 py-10 text-center">
+              Na této straně není žádný text (prázdná strana nebo sken).
+              {file && (
+                <button type="button" onClick={() => setView("original")} className="ml-1 text-brand-600 hover:underline">
+                  Zobrazit originál
+                </button>
+              )}
+            </p>
           )}
         </Card>
         <p className="mt-2 text-[12px] text-ink-3 text-center">Tip: listuj šipkami ← →</p>

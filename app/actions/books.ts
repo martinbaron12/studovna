@@ -7,6 +7,7 @@ import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { BOOK_KINDS, type BookKind } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
+import { FILE_CHUNK } from "@/lib/file-chunks";
 import { searchLibrary, searchNotes } from "@/lib/search";
 import { normalizeForSearch } from "@/lib/text";
 
@@ -80,6 +81,44 @@ export async function finishBook(bookId: number) {
     .where(eq(schema.bookPages.bookId, bookId));
   await db.update(schema.books).set({ status: "ready", pagesIndexed: n }).where(eq(schema.books.id, bookId));
   revalidatePath("/", "layout");
+}
+
+/** Největší originál, který uložíme (místo v databázi je omezené). */
+const MAX_FILE = 80 * 1024 * 1024;
+
+/** Založí záznam pro originální soubor; data se pak posílají po částech na /api/files/[id]/[idx]. */
+export async function startBookFile(bookId: number, f: { name: string; mime: string; size: number }) {
+  await requireAuth();
+  if (!(f.size > 0) || f.size > MAX_FILE) throw new Error(`Originál je moc velký (max ${MAX_FILE / 1024 / 1024} MB).`);
+  const db = await getDb();
+  await db.delete(schema.bookFiles).where(eq(schema.bookFiles.bookId, bookId));
+  const [row] = await db
+    .insert(schema.bookFiles)
+    .values({
+      bookId,
+      name: f.name.slice(0, 300),
+      mime: f.mime.slice(0, 120) || "application/octet-stream",
+      size: Math.round(f.size),
+      chunkCount: Math.ceil(f.size / FILE_CHUNK),
+    })
+    .returning({ id: schema.bookFiles.id });
+  return row.id;
+}
+
+export async function finishBookFile(fileId: number, ocrPages: number) {
+  await requireAuth();
+  const db = await getDb();
+  const [file] = await db.select().from(schema.bookFiles).where(eq(schema.bookFiles.id, fileId));
+  if (!file) throw new Error("Soubor nenalezen.");
+  const [{ n }] = await db
+    .select({ n: sql<number>`count(*)`.mapWith(Number) })
+    .from(schema.bookFileChunks)
+    .where(eq(schema.bookFileChunks.fileId, fileId));
+  if (n !== file.chunkCount) throw new Error("Originál se nenahrál celý.");
+  await db
+    .update(schema.bookFiles)
+    .set({ complete: true, ocrPages: Math.max(0, Math.round(ocrPages)) })
+    .where(eq(schema.bookFiles.id, fileId));
 }
 
 export async function updateBook(

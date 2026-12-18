@@ -4,13 +4,14 @@ import { cleanPdfText } from "@/lib/text";
 import { extractPdf, type ExtractedPage } from "./pdf";
 
 /** Přípony, které umíme nahrát do knihovny. */
-export const ACCEPT = ".pdf,.docx,.pptx,.txt,.md,.markdown,application/pdf,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation";
+export const ACCEPT = ".jpg,.jpeg,.png,.webp,.heic,.heif,image/jpeg,image/png,image/webp,image/heic,.pdf,.docx,.pptx,.txt,.md,.markdown,application/pdf,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation";
 
-export type FileKind = "pdf" | "docx" | "pptx" | "text";
+export type FileKind = "pdf" | "docx" | "pptx" | "text" | "image";
 
 export function fileKind(f: File): FileKind | null {
   const n = f.name.toLowerCase();
   if (n.endsWith(".pdf") || f.type === "application/pdf") return "pdf";
+  if (/\.(jpe?g|png|webp|hei[cf])$/.test(n) || /^image\/(jpeg|png|webp|hei[cf])$/.test(f.type)) return "image";
   if (n.endsWith(".docx")) return "docx";
   if (n.endsWith(".pptx")) return "pptx";
   if (/\.(txt|md|markdown)$/.test(n) || f.type.startsWith("text/")) return "text";
@@ -18,7 +19,7 @@ export function fileKind(f: File): FileKind | null {
 }
 
 export function stripExt(name: string) {
-  return name.replace(/\.(pdf|docx|pptx|txt|md|markdown)$/i, "").replace(/[_]+/g, " ").trim();
+  return name.replace(/\.(pdf|docx|pptx|txt|md|markdown|jpe?g|png|webp|hei[cf])$/i, "").replace(/[_]+/g, " ").trim();
 }
 
 /** Velikost jedné „strany“ u souborů, které stránky nemají (Word, text). */
@@ -71,6 +72,7 @@ export async function extractFile(
     onProgress?.(pages.length, pages.length);
     return { pages, title: null };
   }
+  if (kind === "image") throw new Error("Obrázky se čtou přes OCR.");
   throw new Error("Nepodporovaný typ souboru.");
 }
 

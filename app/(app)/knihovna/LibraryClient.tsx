@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, ChevronDown, ClipboardPaste, FileText, Pencil, Plus, Search, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ClipboardPaste, FileText, Image as ImageIcon, Pencil, Plus, ScanText, Search, Trash2, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -10,10 +10,14 @@ import { KIND_META } from "@/components/bookKinds";
 import Excerpt from "@/components/Excerpt";
 import Picker, { type PickerOption } from "@/components/Picker";
 import { ACCEPT, extractFile, fileKind, stripExt } from "@/components/extract";
+import { imagesToPdf, needsOcr, ocrPages, openPdf, pdfPageToJpeg, prepareImage, uploadOriginal } from "@/components/originals";
+import type { ExtractedPage } from "@/components/pdf";
 import { useToast } from "@/components/Toast";
 import { Badge, Button, Card, Field, Modal, ProgressBar, Segmented, inputClass } from "@/components/ui";
 import type { BookKind, LiteratureItem } from "@/db/schema";
 import type { LibraryHit } from "@/lib/search";
+import type { OcrModel } from "@/lib/settings";
+import { cleanPdfText } from "@/lib/text";
 import { kindForItem, suggestSyllabusItem } from "@/lib/literature";
 import { normalizeForSearch } from "@/lib/text";
 
@@ -104,11 +108,13 @@ export default function LibraryClient({
   subjects,
   books,
   literature,
+  ocrModel,
 }: {
   subjectId: number;
   subjects: SubjectLite[];
   books: Book[];
   literature: LiteratureItem[];
+  ocrModel: OcrModel;
 }) {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -307,6 +313,7 @@ export default function LibraryClient({
         books={books}
         preset={preset}
         mode={uploadMode}
+        ocrModel={ocrModel}
       />
       {editing && <EditBookModal book={editing} subjects={subjects} literature={literature} books={books} onClose={() => setEditing(null)} />}
     </div>
@@ -348,7 +355,21 @@ function BookRow({ b, sub, onEdit }: { b: Book; sub: string; onEdit: () => void 
   );
 }
 
-type QueueItem = { file: File; title: string; author: string; kind: BookKind; cat: Category; syllabusItem: string | null };
+type QueueItem = {
+  file: File;
+  /** Fotky/skeny nahrané najednou – spojí se do jednoho dokumentu (každá = strana). */
+  images?: File[];
+  title: string;
+  author: string;
+  kind: BookKind;
+  cat: Category;
+  syllabusItem: string | null;
+  /** Číst strany bez textu (sken, fotka) pomocí AI. */
+  ocr: boolean;
+};
+
+/** Hrubý odhad ceny OCR za stranu (Kč) – podle modelu v Nastavení. */
+const OCR_PRICE: Record<OcrModel, string> = { opus: "≈ 1 Kč", haiku: "≈ 0,03 Kč" };
 
 function guessKind(name: string): BookKind {
   const n = normalizeForSearch(name);
@@ -366,7 +387,9 @@ function UploadModal({
   books,
   preset,
   mode,
+  ocrModel,
 }: {
+  ocrModel: OcrModel;
   open: boolean;
   onClose: () => void;
   subjectId: number;
@@ -398,11 +421,30 @@ function UploadModal({
   }, [busy]);
 
   function addFiles(files: FileList | File[]) {
-    const ok = [...files].filter((f) => fileKind(f));
-    if (ok.length < [...files].length) toast("Podporované jsou PDF, Word (.docx), PowerPoint (.pptx) a text (.txt, .md).", "bad");
+    const all = [...files].filter((f) => fileKind(f));
+    if (all.length < [...files].length) toast("Podporované jsou PDF, fotky/skeny (JPG, PNG), Word (.docx), PowerPoint (.pptx) a text (.txt, .md).", "bad");
+    const images = all.filter((f) => fileKind(f) === "image").sort((a, b) => a.name.localeCompare(b.name, "cs", { numeric: true }));
+    const ok = all.filter((f) => fileKind(f) !== "image");
+    if (images.length) {
+      const item = mode === "podpurny" ? null : preset;
+      const cat: Category = mode ?? (item ? "sylabus" : "podpurny");
+      setQueue((q) => [
+        ...q,
+        {
+          file: images[0],
+          images,
+          title: images.length > 1 ? `Sken ${new Date().toLocaleDateString("cs-CZ")}` : stripExt(images[0].name),
+          author: "",
+          kind: cat === "sylabus" ? (kindForItem(literature.find((l) => l.title === item)) ?? "book") : "notes",
+          cat,
+          syllabusItem: cat === "sylabus" ? item : null,
+          ocr: true,
+        },
+      ]);
+    }
     setQueue((q) => [
       ...q,
-      ...ok.map((f) => {
+      ...ok.map((f): QueueItem => {
         const guessed = guessKind(f.name);
         const item = mode === "podpurny" ? null : (preset ?? suggestSyllabusItem(f.name, literature));
         const itemKind = kindForItem(literature.find((l) => l.title === item));
@@ -414,6 +456,7 @@ function UploadModal({
           kind: cat === "sylabus" && itemKind ? itemKind : fileKind(f) === "pdf" ? guessed : guessed === "book" ? ("notes" as BookKind) : guessed,
           cat,
           syllabusItem: cat === "sylabus" ? item : null,
+          ocr: true,
         };
       }),
     ]);
@@ -440,7 +483,7 @@ function UploadModal({
     if (text.length < 20) return toast("Vlož aspoň pár vět textu.", "bad");
     const title = pasteTitle.trim() || `Vložený text ${new Date().toLocaleDateString("cs-CZ")}`;
     const file = new File([text], `${title}.txt`, { type: "text/plain" });
-    setQueue((q) => [...q, { file, title, author: "", kind: preset ? "book" : "notes", cat: preset ? "sylabus" : "podpurny", syllabusItem: preset }]);
+    setQueue((q) => [...q, { file, title, author: "", kind: preset ? "book" : "notes", cat: preset ? "sylabus" : "podpurny", syllabusItem: preset, ocr: false }]);
     setPasteText("");
     setPasteTitle("");
     setPasteOpen(false);
@@ -454,7 +497,56 @@ function UploadModal({
     for (const item of queue) {
       try {
         setProgress({ file: item.title, phase: "Čtu soubor", done: 0, total: 1 });
-        const { pages, title } = await extractFile(item.file, (done, total) => setProgress({ file: item.title, phase: "Čtu soubor", done, total }));
+        const kind = fileKind(item.file);
+        let pages: ExtractedPage[];
+        let title: string | null = null;
+        /** Originál, který si Petka může otevřít (u vloženého textu není potřeba). */
+        let original: { blob: Blob; name: string } | null = null;
+        let ocrDone = 0;
+        let ocrFailed = 0;
+        let ocrError: string | null = null;
+        const ocrProgress = (done: number, total: number) => setProgress({ file: item.title, phase: "AI čte text (OCR)", done, total });
+
+        if (kind === "image") {
+          const imgs = item.images ?? [item.file];
+          const prepared: Awaited<ReturnType<typeof prepareImage>>[] = [];
+          for (const [i, f] of imgs.entries()) {
+            setProgress({ file: item.title, phase: "Připravuji obrázky", done: i, total: imgs.length });
+            prepared.push(await prepareImage(f));
+          }
+          original = { blob: await imagesToPdf(prepared), name: `${item.title || "sken"}.pdf` };
+          pages = prepared.map((_, i) => ({ pageNo: i + 1, label: String(i + 1), text: "" }));
+          if (item.ocr) {
+            const r = await ocrPages(
+              pages.map((_, i) => i),
+              async (i) => prepared[i].ocr,
+              (i, text) => (pages[i].text = cleanPdfText(text)),
+              ocrProgress,
+            );
+            ocrDone = r.done;
+            ocrFailed = r.failed;
+            ocrError = r.error;
+          }
+        } else {
+          const r = await extractFile(item.file, (done, total) => setProgress({ file: item.title, phase: "Čtu soubor", done, total }));
+          pages = r.pages;
+          title = r.title;
+          if (kind !== "text") original = { blob: item.file, name: item.file.name };
+          const targets = pages.map((p, i) => (needsOcr(p.text) ? i : -1)).filter((i) => i >= 0);
+          if (kind === "pdf" && item.ocr && targets.length) {
+            const pdf = await openPdf(new Uint8Array(await item.file.arrayBuffer()));
+            const r2 = await ocrPages(
+              targets,
+              (i) => pdfPageToJpeg(pdf, i + 1),
+              (i, text) => (pages[i].text = cleanPdfText(text)),
+              ocrProgress,
+            );
+            await pdf.cleanup();
+            ocrDone = r2.done;
+            ocrFailed = r2.failed;
+            ocrError = r2.error;
+          }
+        }
         const finalTitle = item.title || title || item.file.name;
         const bookId = await createBook({
           title: finalTitle,
@@ -483,10 +575,21 @@ function UploadModal({
           if (batch.length >= 60 || size > 1_500_000) await flush();
         }
         await flush();
+        if (original) {
+          try {
+            await uploadOriginal(bookId, original.blob, original.name, ocrDone, (done, total) =>
+              setProgress({ file: finalTitle, phase: "Ukládám originál", done, total }),
+            );
+          } catch (e) {
+            console.error(e);
+            toast(`„${finalTitle}“: text je nahraný, ale originál se nepodařilo uložit (${e instanceof Error ? e.message : "chyba"}).`, "bad");
+          }
+        }
         await finishBook(bookId);
-        const empty = pages.filter((p) => p.text.trim().length < 20).length;
-        if (fileKind(item.file) === "pdf" && empty / Math.max(1, pages.length) > 0.3)
-          toast(`„${finalTitle}“: ${empty} stran bez textu – PDF je asi naskenované, tyto strany nepůjde prohledávat.`, "bad");
+        if (ocrFailed) toast(`„${finalTitle}“: ${ocrFailed} stran se nepodařilo přečíst${ocrError ? ` – ${ocrError}` : ""}.`, "bad");
+        const empty = pages.filter((p) => needsOcr(p.text)).length;
+        if (!item.ocr && (kind === "pdf" || kind === "image") && empty / Math.max(1, pages.length) > 0.3)
+          toast(`„${finalTitle}“: ${empty} stran bez textu (sken) – v nich nepůjde hledat. Originál si ale otevřeš.`, "bad");
         ok++;
       } catch (e) {
         console.error(e);
@@ -524,10 +627,12 @@ function UploadModal({
         <div className="py-6 space-y-3">
           <p className="font-medium">{progress.file}</p>
           <p className="text-sm text-ink-2">
-            {progress.phase}… {progress.done}/{progress.total} stran
+            {progress.phase}… {progress.done}/{progress.total} {progress.phase === "Ukládám originál" ? "částí" : progress.phase === "Připravuji obrázky" ? "obrázků" : "stran"}
           </p>
           <ProgressBar value={progress.done} max={progress.total} />
-          <p className="text-[12px] text-ink-3">Velká kniha může trvat i minutu. Nezavírej prosím okno.</p>
+          <p className="text-[12px] text-ink-3">
+            {progress.phase.includes("OCR") ? "AI čte každou stranu zvlášť – u delšího skenu to může trvat několik minut." : "Velká kniha může trvat i minutu."} Nezavírej prosím okno.
+          </p>
         </div>
       ) : (
         <div className="space-y-4">
@@ -552,7 +657,7 @@ function UploadModal({
           >
             <Upload className="w-8 h-8 mx-auto text-brand-500" />
             <p className="mt-2 font-medium">Přetáhni sem soubory nebo klikni</p>
-            <p className="text-[13px] text-ink-3">PDF, Word, PowerPoint, .txt, .md – i víc najednou. Text se čte v prohlížeči – soubor se nikam neposílá.</p>
+            <p className="text-[13px] text-ink-3">PDF (i naskenované), fotky stránek, Word, PowerPoint, .txt, .md – i víc najednou. Víc fotek najednou = jeden dokument.</p>
             <input ref={inputRef} type="file" accept={ACCEPT} multiple hidden onChange={(e) => e.target.files && addFiles(e.target.files)} />
           </div>
 
@@ -588,9 +693,10 @@ function UploadModal({
                 {queue.map((q, i) => (
                   <li key={i} className="rounded-xl border border-line p-3 space-y-2">
                     <div className="flex items-center gap-2">
-                      <FileText className="w-4 h-4 text-ink-3 shrink-0" />
+                      {q.images ? <ImageIcon className="w-4 h-4 text-ink-3 shrink-0" /> : <FileText className="w-4 h-4 text-ink-3 shrink-0" />}
                       <span className="text-[12px] text-ink-3 truncate flex-1">
-                        {q.file.name} · {(q.file.size / 1024 / 1024).toFixed(1)} MB
+                        {q.images && q.images.length > 1 ? `${q.images.length} ${q.images.length < 5 ? "fotky" : "fotek"} (${q.images[0].name} …)` : q.file.name} ·{" "}
+                        {((q.images ?? [q.file]).reduce((a, f) => a + f.size, 0) / 1024 / 1024).toFixed(1)} MB
                       </span>
                       <button onClick={() => setQueue((x) => x.filter((_, j) => j !== i))} className="text-ink-3 hover:text-bad" aria-label="Odebrat">
                         <Trash2 className="w-4 h-4" />
@@ -622,6 +728,30 @@ function UploadModal({
                           options={SUPPORT_KINDS.map((k) => ({ value: k, label: KIND_META[k].label.split(" ")[0] }))}
                         />
                       </div>
+                    )}
+                    {(q.images || fileKind(q.file) === "pdf") && (
+                      <button
+                        type="button"
+                        onClick={() => setQueue((x) => x.map((y, j) => (j === i ? { ...y, ocr: !y.ocr } : y)))}
+                        className="flex w-full items-start gap-2.5 rounded-lg px-1 py-1 text-left"
+                        aria-pressed={q.ocr}
+                      >
+                        <span
+                          className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded border ${q.ocr ? "border-primary bg-primary text-on-primary" : "border-line"}`}
+                        >
+                          {q.ocr && <Check className="h-3 w-3" strokeWidth={3} />}
+                        </span>
+                        <span className="text-[13px]">
+                          <span className="inline-flex items-center gap-1 font-medium">
+                            <ScanText className="h-3.5 w-3.5 text-brand-600" /> Přečíst sken pomocí AI (OCR)
+                          </span>
+                          <span className="block text-[12px] text-ink-3">
+                            {q.images
+                              ? `AI přepíše text z ${q.images.length === 1 ? "fotky" : `${q.images.length} fotek`}, aby v nich šlo hledat a ptát se. ${OCR_PRICE[ocrModel]} za stranu.`
+                              : `Jen strany bez textové vrstvy (sken). U běžného PDF se nic neplatí. ${OCR_PRICE[ocrModel]} za naskenovanou stranu.`}
+                          </span>
+                        </span>
+                      </button>
                     )}
                   </li>
                 ))}

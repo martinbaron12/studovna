@@ -20,6 +20,12 @@ const tsvector = customType<{ data: string }>({
   },
 });
 
+const bytea = customType<{ data: string }>({
+  dataType() {
+    return "bytea";
+  },
+});
+
 const ts = (name: string) => timestamp(name, { withTimezone: true });
 
 /** Jednoduché nastavení aplikace (klíč → JSON hodnota). */
@@ -139,6 +145,39 @@ export const bookPages = pgTable(
     uniqueIndex("book_pages_book_page_idx").on(t.bookId, t.pageNo),
     index("book_pages_tsv_idx").using("gin", t.tsv),
   ],
+);
+
+/**
+ * Originální soubor materiálu (PDF, sken, Word…), aby si ho šlo otevřít.
+ * Ukládá se po částech (~2 MB) – kvůli limitu velikosti požadavku na Vercelu.
+ */
+export const bookFiles = pgTable("book_files", {
+  id: serial("id").primaryKey(),
+  bookId: integer("book_id")
+    .notNull()
+    .unique()
+    .references(() => books.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull(),
+  chunkCount: integer("chunk_count").notNull(),
+  complete: boolean("complete").notNull().default(false),
+  /** Kolik stran se přečetlo pomocí AI (OCR). */
+  ocrPages: integer("ocr_pages").notNull().default(0),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+/** Data souboru – čte/zapisuje se jako base64 přes SQL (encode/decode), stejně v PGlite i Neonu. */
+export const bookFileChunks = pgTable(
+  "book_file_chunks",
+  {
+    fileId: integer("file_id")
+      .notNull()
+      .references(() => bookFiles.id, { onDelete: "cascade" }),
+    idx: integer("idx").notNull(),
+    data: bytea("data").notNull(),
+  },
+  (t) => [uniqueIndex("book_file_chunks_file_idx").on(t.fileId, t.idx)],
 );
 
 /** Ručně připnuté pasáže k tématu („kde to najdu v knize“). */

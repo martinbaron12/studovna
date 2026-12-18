@@ -22,6 +22,13 @@
       "when": 1797538580963,
       "tag": "0002_chat_book_ids",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797584652670,
+      "tag": "0003_book_files",
+      "breakpoints": true
     }
   ]
 }
