@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { notFound } from "next/navigation";
 
+import { getEmptyPages } from "@/app/actions/books";
 import { getDb, schema } from "@/db";
 import { allMarks } from "@/lib/text";
 import ReaderClient from "./ReaderClient";
@@ -32,11 +33,13 @@ export default async function BookPage({
     .select({ id: schema.bookFiles.id, name: schema.bookFiles.name, mime: schema.bookFiles.mime, size: schema.bookFiles.size, chunkCount: schema.bookFiles.chunkCount })
     .from(schema.bookFiles)
     .where(and(eq(schema.bookFiles.bookId, bookId), eq(schema.bookFiles.complete, true)));
+  // strany bez textu počítat živě (i hlášky OCR „žádný text“ ze starších nahrání)
+  const emptyPages = file?.mime === "application/pdf" ? (await getEmptyPages(bookId)).length : 0;
   const q = sp.q ?? "";
   return (
     <ReaderClient
       key={`${bookId}-${pageNo}`}
-      book={{ id: book.id, title: book.title, author: book.author, kind: book.kind, pageCount: book.pageCount }}
+      book={{ id: book.id, title: book.title, author: book.author, kind: book.kind, pageCount: book.pageCount, emptyPages }}
       page={page ? { ...page, marks: q ? allMarks(page.text, q) : [] } : { pageNo, label: String(pageNo), text: "", marks: [] }}
       query={q}
       file={file ?? null}

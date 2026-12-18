@@ -78,7 +78,10 @@ export async function imagesToPdf(images: { view: Blob; width: number; height: n
 type PdfDoc = Awaited<ReturnType<typeof import("unpdf").getDocumentProxy>>;
 
 export async function openPdf(data: Uint8Array): Promise<PdfDoc> {
-  const { getDocumentProxy } = await import("unpdf");
+  const { getDocumentProxy, registerImageDecoders } = await import("unpdf");
+  // Skeny bývají černobílé obrázky ve formátu CCITT / JBIG2 (nebo JPEG 2000) –
+  // bez těchto dekodérů se strana vykreslí prázdná.
+  registerImageDecoders();
   // kopie – PDF.js si buffer může „odnést“ (detach) a cache by pak byla prázdná
   return getDocumentProxy(data.slice());
 }
@@ -87,7 +90,8 @@ export async function openPdf(data: Uint8Array): Promise<PdfDoc> {
 export async function renderPdfPage(pdf: PdfDoc, pageNo: number, canvas: HTMLCanvasElement, cssWidth: number) {
   const page = await pdf.getPage(pageNo);
   const base = page.getViewport({ scale: 1 });
-  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  // aspoň 2× hustota – text skenu je pak ostrý i na běžném monitoru
+  const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
   const viewport = page.getViewport({ scale: (cssWidth / base.width) * dpr });
   canvas.width = Math.floor(viewport.width);
   canvas.height = Math.floor(viewport.height);
@@ -214,6 +218,17 @@ export function downloadOriginal(file: StoredFile, onProgress?: (done: number, t
     cache.set(file.id, p);
   }
   return p;
+}
+
+/** Otevře originál v prohlížeči (nativní prohlížeč PDF – plná kvalita, zoom). */
+export async function openOriginalInTab(file: StoredFile) {
+  // okno otevřít hned (jinak ho prohlížeč po čekání zablokuje), adresu doplnit po stažení
+  const win = window.open("", "_blank");
+  const bytes = await downloadOriginal(file);
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: file.mime }));
+  if (win) win.location.href = url;
+  else window.location.href = url;
+  setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000);
 }
 
 /** Uloží originál do počítače / telefonu. */

@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 
 import { aiErrorMessage, ai } from "@/lib/ai";
+import { isNoTextAnswer } from "@/lib/ocr-empty";
 
 /**
  * OCR jedné strany: prohlížeč pošle obrázek strany (JPEG), Claude přepíše text.
@@ -22,7 +23,7 @@ Přepiš VEŠKERÝ čitelný text přesně tak, jak na straně je:
 - slova rozdělená na konci řádku spoj,
 - tabulky přepiš po řádcích, buňky odděl „ | “,
 - čitelné ručně psané poznámky přepiš do hranatých závorek: [rukou: …]; nečitelné části označ […].
-Záhlaví a zápatí s číslem strany vynech. Odpověz jen přepsaným textem. Když na straně žádný text není, odpověz prázdně.`;
+Záhlaví a zápatí s číslem strany vynech. Odpověz jen přepsaným textem. Když na straně žádný text není (prázdná strana, jen obrázek), odpověz přesně: [PRÁZDNÁ]`;
 
 export async function POST(req: Request) {
   const type = req.headers.get("content-type") ?? "";
@@ -54,7 +55,7 @@ export async function POST(req: Request) {
       .map((b) => b.text)
       .join("\n")
       .trim();
-    return Response.json({ text, truncated: res.stop_reason === "max_tokens" });
+    return Response.json({ text: isNoTextAnswer(text) ? "" : text, truncated: res.stop_reason === "max_tokens" });
   } catch (err) {
     console.error(err);
     const status = err instanceof Anthropic.APIError && err.status ? (err.status >= 500 ? 502 : err.status) : 500;

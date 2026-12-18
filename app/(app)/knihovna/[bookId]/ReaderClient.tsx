@@ -1,22 +1,24 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Download, MessageCircle, Search, Sparkles, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, ExternalLink, Loader2, MessageCircle, ScanText, Search, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
-import { searchEverything } from "@/app/actions/books";
+import { addBookPages, finishBook, getEmptyPages, searchEverything } from "@/app/actions/books";
 import BackLink from "@/components/BackLink";
 import { KIND_META } from "@/components/bookKinds";
 import Excerpt from "@/components/Excerpt";
 import OriginalView from "@/components/OriginalView";
-import { saveOriginal, type StoredFile } from "@/components/originals";
+import { downloadOriginal, ocrPages, openOriginalInTab, openPdf, pdfPageToJpeg, saveOriginal, type StoredFile } from "@/components/originals";
+import { useToast } from "@/components/Toast";
+import { cleanPdfText } from "@/lib/text";
 import { Badge, Card, Segmented, inputClass } from "@/components/ui";
 import type { BookKind } from "@/db/schema";
 import type { LibraryHit } from "@/lib/search";
 
 type Props = {
-  book: { id: number; title: string; author: string; kind: BookKind; pageCount: number };
+  book: { id: number; title: string; author: string; kind: BookKind; pageCount: number; emptyPages: number };
   page: { pageNo: number; label: string; text: string; marks: [number, number][] };
   query: string;
   /** Originální soubor (PDF, sken…), pokud je uložený. */
@@ -29,6 +31,46 @@ const VIEW_KEY = "studovna:reader-view";
 export default function ReaderClient({ book, page, query, file }: Props) {
   const router = useRouter();
   const [view, setViewState] = useState<View>("text");
+  const toast = useToast();
+  const [ocr, setOcr] = useState<{ done: number; total: number } | null>(null);
+  const canOcr = file?.mime === "application/pdf" && book.emptyPages > 0;
+
+  /** Dodatečné OCR stran bez textu (např. sken nahraný dřív, než OCR fungovalo). */
+  async function runOcr() {
+    if (!file || ocr) return;
+    try {
+      setOcr({ done: 0, total: 0 });
+      const empty = await getEmptyPages(book.id);
+      if (!empty.length) {
+        setOcr(null);
+        return toast("Všechny strany už text mají.", "ok");
+      }
+      setOcr({ done: 0, total: empty.length });
+      const pdf = await openPdf(await downloadOriginal(file));
+      const results: { pageNo: number; label: string; text: string }[] = [];
+      const r = await ocrPages(
+        empty.map((_, i) => i),
+        (i) => pdfPageToJpeg(pdf, empty[i].pageNo),
+        (i, text) => {
+          const t = cleanPdfText(text);
+          if (t) results.push({ pageNo: empty[i].pageNo, label: empty[i].label, text: t });
+        },
+        (done, total) => setOcr({ done, total }),
+      );
+      await pdf.cleanup();
+      for (let i = 0; i < results.length; i += 60) await addBookPages(book.id, results.slice(i, i + 60));
+      await finishBook(book.id);
+      toast(
+        r.failed ? `Přečteno ${results.length} stran, ${r.failed} se nepodařilo${r.error ? ` – ${r.error}` : ""}.` : `Hotovo – přečteno ${results.length} stran.`,
+        r.failed ? "bad" : "ok",
+      );
+      router.refresh();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "OCR selhalo.", "bad");
+    } finally {
+      setOcr(null);
+    }
+  }
   const setView = (v: View) => {
     setViewState(v);
     try {
@@ -151,13 +193,47 @@ export default function ReaderClient({ book, page, query, file }: Props) {
                 { value: "original", label: "Originál" },
               ]}
             />
+            <div className="ml-auto flex items-center gap-3">
+              {file.mime === "application/pdf" && (
+                <button
+                  type="button"
+                  onClick={() => void openOriginalInTab(file)}
+                  className="inline-flex items-center gap-1.5 text-[13px] text-ink-2 hover:text-ink"
+                  title="Otevře PDF v prohlížeči – plná kvalita, přibližování"
+                >
+                  <ExternalLink className="h-4 w-4" /> <span className="hidden sm:inline">Otevřít PDF</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void saveOriginal(file)}
+                className="inline-flex items-center gap-1.5 text-[13px] text-ink-2 hover:text-ink"
+                title={`${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB`}
+              >
+                <Download className="h-4 w-4" /> <span className="hidden sm:inline">Stáhnout</span>
+              </button>
+            </div>
+          </div>
+        )}
+        {canOcr && (
+          <div className="mt-2 flex flex-wrap items-center gap-3 rounded-xl bg-brand-50 px-3 py-2 text-[13px] text-brand-800">
+            <ScanText className="h-4 w-4 shrink-0" />
+            <span className="flex-1 min-w-[200px]">
+              {ocr
+                ? ocr.total
+                  ? `AI čte strany… ${ocr.done}/${ocr.total}`
+                  : "Připravuji…"
+                : book.emptyPages === 1
+                  ? "1 strana nemá text (sken) – zatím v ní nejde hledat ani se na ni ptát."
+                  : `${book.emptyPages} ${book.emptyPages < 5 ? "strany nemají" : "stran nemá"} text (sken) – zatím v nich nejde hledat ani se na ně ptát.`}
+            </span>
             <button
               type="button"
-              onClick={() => void saveOriginal(file)}
-              className="ml-auto inline-flex items-center gap-1.5 text-[13px] text-ink-2 hover:text-ink"
-              title={`${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB`}
+              onClick={() => void runOcr()}
+              disabled={!!ocr}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 font-medium text-on-primary hover:bg-primary-hover disabled:opacity-60"
             >
-              <Download className="h-4 w-4" /> Stáhnout originál
+              {ocr && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Přečíst pomocí AI · {book.emptyPages * 0.03 < 1 ? "< 1 Kč" : `≈ ${Math.round(book.emptyPages * 0.03)} Kč`}
             </button>
           </div>
         )}

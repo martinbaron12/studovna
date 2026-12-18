@@ -8,6 +8,7 @@ import { getDb, schema } from "@/db";
 import { BOOK_KINDS, type BookKind } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
 import { FILE_CHUNK } from "@/lib/file-chunks";
+import { NO_TEXT_PATTERN } from "@/lib/ocr-empty";
 import { searchLibrary, searchNotes } from "@/lib/search";
 import { normalizeForSearch } from "@/lib/text";
 
@@ -79,8 +80,35 @@ export async function finishBook(bookId: number) {
     .select({ n: sql<number>`count(*)`.mapWith(Number) })
     .from(schema.bookPages)
     .where(eq(schema.bookPages.bookId, bookId));
-  await db.update(schema.books).set({ status: "ready", pagesIndexed: n }).where(eq(schema.books.id, bookId));
+  // počty přepočítat z uložených stran (po opakovaném OCR by přičítání nesedělo)
+  const [stats] = await db
+    .select({
+      empty: sql<number>`count(*) filter (where ${noText()})`.mapWith(Number),
+      chars: sql<number>`coalesce(sum(length(${schema.bookPages.text})), 0)`.mapWith(Number),
+    })
+    .from(schema.bookPages)
+    .where(eq(schema.bookPages.bookId, bookId));
+  await db
+    .update(schema.books)
+    .set({ status: "ready", pagesIndexed: n, emptyPages: stats.empty, charCount: stats.chars })
+    .where(eq(schema.books.id, bookId));
   revalidatePath("/", "layout");
+}
+
+/** Strana bez použitelného textu: (skoro) prázdná, nebo jen hláška OCR „žádný text“. */
+const noText = () =>
+  sql`(length(regexp_replace(${schema.bookPages.text}, '\\s', '', 'g')) < 30 or (length(${schema.bookPages.text}) < 200 and ${schema.bookPages.text} ~* ${NO_TEXT_PATTERN}))`;
+
+/** Strany bez textu (sken) – pro dodatečné OCR. */
+export async function getEmptyPages(bookId: number) {
+  await requireAuth();
+  const db = await getDb();
+  const rows = await db
+    .select({ pageNo: schema.bookPages.pageNo, label: schema.bookPages.label })
+    .from(schema.bookPages)
+    .where(and(eq(schema.bookPages.bookId, bookId), noText()))
+    .orderBy(schema.bookPages.pageNo);
+  return rows;
 }
 
 /** Největší originál, který uložíme (místo v databázi je omezené). */
